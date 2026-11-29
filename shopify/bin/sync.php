@@ -25,6 +25,7 @@ query BaznaVariants($cursor: String) {
 }
 GQL;
     $draft = $core->read('draft.json');
+    $revision = Core::draftRevision($draft);
     $existing = [];
     foreach ($draft['products'] ?? [] as $item) $existing[$item['id']] = $item;
     $products = [];
@@ -61,18 +62,19 @@ GQL;
             if (!str_starts_with($id, 'gid://shopify/ProductVariant/')) continue;
             $old = $existing[$id] ?? [];
             $product = $node['product'] ?? [];
-            $products[] = [
+            $products[] = array_merge($old, [
                 'id' => $id, 'naziv' => (string) ($node['displayName'] ?? $product['title'] ?? ''),
                 'vrsta' => 'proizvod', 'sku' => (string) ($node['sku'] ?? ''),
                 'marka' => (string) ($product['vendor'] ?? ''),
-                'jedinica_mjere' => '', 'cijena_jedinice_mjere' => '',
+                'jedinica_mjere' => (string) ($old['jedinica_mjere'] ?? ''),
+                'cijena_jedinice_mjere' => (string) ($old['cijena_jedinice_mjere'] ?? ''),
                 'maloprodajna_cijena' => (string) ($node['price'] ?? ''),
-                'naziv_posebnog_oblika' => '',
+                'naziv_posebnog_oblika' => (string) ($old['naziv_posebnog_oblika'] ?? ''),
                 // Shopify compareAtPrice is NOT evidence of historical base
                 // price or minimum pre-discount price. Only preserve merchant
                 // verified history for exactly the same stable variant ID.
-                'sidrena_cijena' => ($old['historical_verified'] ?? false) ? ($old['sidrena_cijena'] ?? '') : '',
-                'sidrena_datum' => ($old['historical_verified'] ?? false) ? ($old['sidrena_datum'] ?? '') : '',
+                'sidrena_cijena' => (string) ($old['sidrena_cijena'] ?? ''),
+                'sidrena_datum' => (string) ($old['sidrena_datum'] ?? ''),
                 'historical_verified' => ($old['historical_verified'] ?? false) === true,
                 // These documentary fields are private and never synthesized
                 // from Shopify's compareAt price or a newly imported product.
@@ -82,14 +84,31 @@ GQL;
                 'barkod' => (string) ($node['barcode'] ?? ''),
                 'dostupnost' => !empty($node['availableForSale']) ? 'Dostupno' : 'Nedostupno',
                 'slika_url' => (string) ($product['featuredImage']['url'] ?? ''),
-                'outlet' => '',
-            ];
+                'outlet' => (string) ($old['outlet'] ?? ''),
+            ]);
         }
         if (count($products) > 10000) throw new RuntimeException('Prevelik Shopify katalog.');
         $pageInfo = $json['data']['productVariants']['pageInfo'];
         if (empty($pageInfo['hasNextPage'])) {
+            $received = [];
+            foreach ($products as $item) {
+                if (isset($received[$item['id']])) {
+                    throw new RuntimeException('Shopify je vratio ponovljenu varijaciju.');
+                }
+                $received[$item['id']] = true;
+            }
+            foreach ($draft['products'] ?? [] as $item) {
+                if (isset($received[$item['id']])) continue;
+                // Do not silently erase any locally curated product or its
+                // historic evidence, even when a Shopify variant disappeared.
+                // Missing remote variants require a deliberate operator review.
+                if (str_starts_with((string) $item['id'], 'gid://shopify/ProductVariant/')) {
+                    throw new RuntimeException('Shopify varijacija nedostaje; provjerite katalog prije uklanjanja stavke.');
+                }
+                $products[] = $item;
+            }
             $draft['products'] = $products;
-            $core->saveDraft($draft);
+            $core->saveDraft($draft, $revision);
             return count($products);
         }
         $next = $pageInfo['endCursor'] ?? null;

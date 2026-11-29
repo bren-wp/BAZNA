@@ -138,7 +138,7 @@ try {
                     if (strlen($raw) > 6 * 1024 * 1024) bazna_fail(413, 'Katalog je prevelik.');
                     $payload = json_decode($raw, true, 40, JSON_THROW_ON_ERROR);
                     if (!is_array($payload)) bazna_fail(400, 'Neispravan JSON katalog.');
-                    $core->saveDraft($payload);
+                    $core->saveDraft($payload, (string) ($_POST['expected_revision'] ?? ''));
                     $message = 'Nacrt kataloga je spremljen.';
                     if (getenv('BAZNA_AUTO_PUBLISH_VERIFIED') === '1') {
                         try {

@@ -66,6 +66,7 @@ header("Content-Security-Policy: default-src 'none'; style-src 'self'; form-acti
 <p>Za uobičajeno uređivanje koristite kartice Proizvodi, Usluge i Poslovnice. Uvoz zahtijeva provjerene bazne cijene.</p>
 <form method="post" action="<?= bazna_html($core->link('bazna/admin?tab=' . $tab)) ?>">
 <input type="hidden" name="action" value="save"><input type="hidden" name="_csrf" value="<?= bazna_html($csrf) ?>">
+<input type="hidden" name="expected_revision" value="<?= bazna_html(\Brendigo\Bazna\Core::draftRevision($draft)) ?>">
 <label>Nacrt kataloga (JSON)
 <textarea class="bazna-editor" name="catalog" spellcheck="false" required><?= bazna_html((string) $pretty) ?></textarea></label>
 <button type="submit">Spremi nacrt</button></form>

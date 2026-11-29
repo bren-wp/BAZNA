@@ -101,6 +101,23 @@ try {
     $core->modifyRow('products', 0, $changed, rowHash($original['products'][0]));
     throw new RuntimeException('Stale edit overwrote newer data.');
 } catch (InvalidArgumentException $ignored) {}
+// Full document imports must not overwrite edits made while a remote
+// fetch or a native CMS form was open.
+$staleRejected = false;
+try {
+    $core->saveDraft($original, Core::draftRevision($original));
+} catch (InvalidArgumentException $ignored) { $staleRejected = true; }
+verifyEditor($staleRejected &&
+    $core->read('draft.json')['products'][0]['maloprodajna_cijena'] === '12,59' &&
+    count($core->read('draft.json')['on_request']) === 1,
+    'Stale full-document import preserves newer price and unrelated inquiry');
+$latest = $core->read('draft.json');
+$core->saveDraft($latest, Core::draftRevision($latest));
+verifyEditor($core->read('draft.json') === $latest, 'Current revision is accepted without data loss');
+$missingRejected = false;
+try { $core->saveDraft($original, ''); }
+catch (InvalidArgumentException $ignored) { $missingRejected = true; }
+verifyEditor($missingRejected, 'Missing external revision is rejected');
 $newProduct = [
     'naziv' => 'Novi artikl', 'maloprodajna_cijena' => '2,49',
     'outlet' => 'RI-01',

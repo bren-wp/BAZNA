@@ -124,7 +124,7 @@ final class Bazna extends CMSPlugin implements SubscriberInterface
                     if (!is_string($raw) || strlen($raw) > 6 * 1024 * 1024) throw new \InvalidArgumentException('Neispravan katalog.');
                     $catalog = json_decode($raw, true, 40, JSON_THROW_ON_ERROR);
                     if (!is_array($catalog)) throw new \InvalidArgumentException('Neispravan JSON.');
-                    $core->saveDraft($catalog);
+                    $core->saveDraft($catalog, $app->input->post->getString('expected_revision', ''));
                     $status = 'Nacrt je spremljen.';
                 } elseif ($action === 'publish') {
                     $core->publish();
@@ -182,6 +182,7 @@ final class Bazna extends CMSPlugin implements SubscriberInterface
                 JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
             echo '<h2>Uvoz i izvoz JSON kataloga</h2><p>Za pojedinačne izmjene koristite kartice Proizvodi, Usluge i Poslovnice.</p><form method="post">';
             echo \Joomla\CMS\HTML\HTMLHelper::_('form.token');
+            echo '<input type="hidden" name="expected_revision" value="' . Core::esc(Core::draftRevision($draft)) . '">';
             echo '<input type="hidden" name="action" value="save"><textarea class="bazna-editor" name="catalog">' . Core::esc((string) $json) . '</textarea>';
             echo '<button type="submit">Spremi nacrt</button></form>';
         } elseif ($tab === 'javni-cjenici') {

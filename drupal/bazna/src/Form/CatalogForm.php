@@ -36,6 +36,15 @@ final class CatalogForm extends FormBase {
       return $form;
     }
     $form['#tree'] = TRUE;
+    // Keep the original server-side revision for the lifetime of this form.
+    // Rebuilding a submitted stale form must not silently advance it.
+    if ($form_state->get('bazna_expected_revision') === NULL) {
+      $form_state->set('bazna_expected_revision', Core::draftRevision($draft));
+    }
+    $form['expected_revision'] = [
+      '#type' => 'hidden',
+      '#default_value' => $form_state->get('bazna_expected_revision'),
+    ];
     $form['#attached']['library'][] = 'bazna/admin';
     $form['introduction'] = [
       '#markup' => '<p><strong>BAZNA</strong> · Uredite nacrt, provjerite izvornu evidenciju i zasebno objavite cjenik. '
@@ -159,7 +168,8 @@ final class CatalogForm extends FormBase {
       $core = $this->core();
       $draft = $form_state->get('bazna_clean_draft');
       if (!is_array($draft)) throw new \RuntimeException('Nacrt nije validiran.');
-      $core->saveDraft($draft);
+      $revision = $form_state->getValue('expected_revision');
+      $core->saveDraft($draft, is_string($revision) ? $revision : '');
       $button = $form_state->getTriggeringElement();
       if (($button['#name'] ?? '') === 'publish') {
         $core->publish();
@@ -179,6 +189,9 @@ final class CatalogForm extends FormBase {
           $this->messenger()->addStatus('BAZNA: nacrt je spremljen, nije javno objavljen.');
         }
       }
+    }
+    catch (\InvalidArgumentException $error) {
+      $this->messenger()->addError('Nacrt nije spremljen. Osvježite obrazac i provjerite podatke prije ponovnog spremanja.');
     }
     catch (\Throwable $error) {
       \Drupal::logger('bazna')->error('Catalog operation failed: @type', ['@type' => get_class($error)]);

@@ -32,3 +32,9 @@ Existing public routes, storage schemas and package identity are intentionally p
 - Update Compose BOM to 2026.11.01, Lifecycle to 2.11.1, Gradle CI to 9.9.3 and SQLite to the verified 8.0.34 servicing release. Keep existing application identities and .NET 8 target during migration testing.
 - Windows discovers public v1 feeds from all five CMS platforms and accepts legacy CSV-only responses. Shared Core advertises existing XML routes for all outlets. Public read compatibility does not implement authenticated writes or bidirectional synchronization on non-WordPress platforms.
 - Restore current release version in product README to satisfy existing brand check.
+
+## Synchronization safety follow-up
+- Compare-and-swap private draft writes under the shared PHP transaction lock protect Web and Joomla JSON editors, Drupal forms and Shopify remote import against stale full-catalog replacement.
+- Shopify import keeps merchant-entered historic values, including unverified values, and local fields. Locally curated products are retained; missing remote variants cause a review-required failure rather than silent deletion. No automatic storefront price write is enabled.
+- Existing trusted local `saveDraft` callers retain their compatibility signature; external paths pass the revision explicitly. New tests reject stale and missing revisions without losing unrelated entries.
+- Authenticated Android/Windows write clients for all CMS adapters, WooCommerce per-product concurrency, reliable publication generations and real platform acceptance remain incomplete.

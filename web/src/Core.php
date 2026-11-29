@@ -317,10 +317,28 @@ final class Core
         return $after;
     }
 
-    public function saveDraft(array $document): void
+    /** Opaque revision of the exact private draft, not of its public projection. */
+    public static function draftRevision(array $document): string
     {
-        $this->catalogTransaction(function () use ($document): void {
-            $prepared = self::revokeStaleEvidence($this->read('draft.json'), $document);
+        return hash('sha256', json_encode($document,
+            JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR));
+    }
+
+    /**
+     * Full-document writers must carry the revision observed before editing
+     * or remote fetching. Check it under the same lock as the replacement.
+     * The optional argument remains for existing trusted local callers.
+     */
+    public function saveDraft(array $document, ?string $expectedRevision = null): void
+    {
+        $this->catalogTransaction(function () use ($document, $expectedRevision): void {
+            $before = $this->read('draft.json');
+            if ($expectedRevision !== null &&
+                (!preg_match('/^[a-f0-9]{64}$/D', $expectedRevision) ||
+                 !hash_equals(self::draftRevision($before), $expectedRevision))) {
+                throw new InvalidArgumentException('Nacrt je izmijenjen u drugoj sesiji. Osvježite podatke prije spremanja.');
+            }
+            $prepared = self::revokeStaleEvidence($before, $document);
             $this->write('draft.json', self::validateCatalog($prepared));
         });
     }
