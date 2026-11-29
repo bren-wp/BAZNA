@@ -65,7 +65,9 @@ require(f"ANDROID_VERSION: '{android_version}'" in release_ci and
 require(f"Stable tag: {wp_version}" in wp_readme,
         "WordPress stable tag does not match release version")
 require(f"version: '{web_version}'" in drupal_info, "Drupal package version differs from shared Core")
-require("isDraft or .isPrerelease" in wp_deploy, "Official WordPress deployment must reject draft and candidate releases")
+require("isDraft or .isPrerelease" in wp_deploy, "Optional WordPress deployment must reject draft and candidate releases")
+require("  workflow_dispatch:" in wp_deploy and "  workflow_run:" not in wp_deploy and "  push:" not in wp_deploy,
+        "GitHub releases must not automatically trigger WordPress.org deployment or require SVN credentials")
 require((ROOT / "joomla/plg_system_bazna/LICENSE").is_file() and (ROOT / "drupal/bazna/LICENSE.txt").is_file(), "CMS packages require GPL license notices")
 require(web_version == joomla_manifest.findtext("version"),
         "Shared Web core and Joomla manifest versions differ")

@@ -36,12 +36,12 @@ CloseApplications=yes
 RestartApplications=no
 SetupLogging=yes
 VersionInfoVersion=0.10.13.1
-VersionInfoDescription=BAZNA Desktop Installer
+VersionInfoDescription=BAZNA - instalacijski program
 VersionInfoCompany=Brendigo LTD
 VersionInfoProductName=BAZNA Desktop
 VersionInfoCopyright=Copyright (C) 2026 Brendigo LTD
 [Languages]
-Name: "english"; MessagesFile: "compiler:Default.isl"
+Name: "croatian"; MessagesFile: "Languages\Croatian.isl"
 [Tasks]
 Name: "desktopicon"; Description: "Stvori prečac na radnoj površini"; GroupDescription: "Dodatni prečaci:"; Flags: unchecked
 [Files]

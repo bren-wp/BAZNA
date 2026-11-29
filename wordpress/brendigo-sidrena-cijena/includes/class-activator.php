@@ -1,6 +1,6 @@
 <?php
 /**
- * Snapshot regular prices into sidrena meta in batches.
+ * Legacy reference-price audit and safe cancellation of obsolete snapshot jobs.
  *
  * @package Brendigo_Sidrena_Cijena
  */
@@ -42,9 +42,7 @@ class Brendigo_Sidrena_Cijena_Activator {
 			'page' => 0, 'next_page' => 0, 'next_offset' => 0,
 			'next_child' => 0, 'total' => 0, 'seen' => 0,
 			'blocked' => true );
-		// Historical-price autofill is intentionally prohibited; legacy cron
-		// callbacks remain registered only to clear stale pending work safely.
-	}
+ 	}
 
 	/**
 	 * Whether a snapshot is still running.
@@ -87,7 +85,7 @@ class Brendigo_Sidrena_Cijena_Activator {
 	}
 
 	/**
-	 * Fill every empty sidrena field from regular price, in-process (no AJAX).
+	 * Legacy audit entrypoint. All historic-price write requests are blocked.
 	 *
 	 * @param array<string,mixed> $args {
 	 *     @type bool     $dry_run    Count only.
@@ -115,11 +113,7 @@ class Brendigo_Sidrena_Cijena_Activator {
 		}
 
 		if ( $fast ) {
-			$ids    = '' !== $stamp_date ? self::missing_product_ids() : array();
-			$result = self::fast_fill( $dry_run );
-			if ( ! $dry_run && '' !== $stamp_date ) {
-				self::stamp_empty_dates( $ids, $stamp_date );
-			}
+			$result = self::fast_fill( true );
 			self::clear_pending_state();
 
 			return array(
@@ -163,7 +157,7 @@ class Brendigo_Sidrena_Cijena_Activator {
 	}
 
 	/**
-	 * One page of the PHP object-based fill (same rules as the admin button).
+	 * One page of the legacy read-only evidence audit.
 	 *
 	 * @param int    $page       1-based page.
 	 * @param int    $batch_size Products per page.
@@ -191,7 +185,6 @@ class Brendigo_Sidrena_Cijena_Activator {
 		);
 
 		$meta       = Brendigo_Sidrena_Cijena_Product_Meta::instance();
-		$stamp_date = is_string( $stamp_date ) ? trim( $stamp_date ) : '';
 		$processed  = 0;
 		$written    = 0;
 
@@ -209,27 +202,14 @@ class Brendigo_Sidrena_Cijena_Activator {
 					if ( ! $variation ) {
 						continue;
 					}
-					if ( $dry_run ) {
-						if ( $meta->can_snapshot( $variation ) ) {
-							++$written;
-						}
-						continue;
-					}
-					if ( $meta->snapshot_if_empty( $variation, $stamp_date ) ) {
+					if ( $meta->can_snapshot( $variation ) ) {
 						++$written;
 					}
 				}
 				continue;
 			}
 
-			if ( $dry_run ) {
-				if ( $meta->can_snapshot( $product ) ) {
-					++$written;
-				}
-				continue;
-			}
-
-			if ( $meta->snapshot_if_empty( $product, $stamp_date ) ) {
+			if ( $meta->can_snapshot( $product ) ) {
 				++$written;
 			}
 		}
@@ -243,7 +223,7 @@ class Brendigo_Sidrena_Cijena_Activator {
 	}
 
 	/**
-	 * SQL bulk copy of `_regular_price` into empty `_sidrena_cijena`.
+	 * Read-only count of missing documented reference prices.
 	 *
 	 * @param bool $dry_run Count only.
 	 * @return array{written:int,updated:int,inserted:int}
@@ -252,92 +232,10 @@ class Brendigo_Sidrena_Cijena_Activator {
 		if ( ! $dry_run ) {
 			return array( 'written' => 0, 'updated' => 0, 'inserted' => 0, 'blocked' => true );
 		}
-		global $wpdb;
-
-		$ids = self::missing_product_ids();
-
-		if ( $dry_run ) {
-			return array(
-				'written'  => count( $ids ),
-				'updated'  => 0,
-				'inserted' => 0,
-			);
-		}
-
-		if ( array() === $ids ) {
-			return array(
-				'written'  => 0,
-				'updated'  => 0,
-				'inserted' => 0,
-			);
-		}
-
-		$price_key = BRENDIGO_SIDRENA_CIJENA_META_PRICE;
-		$skip      = self::skip_parent_types();
-
-		$updated_sql = $wpdb->prepare(
-			"UPDATE {$wpdb->postmeta} sc
-			INNER JOIN {$wpdb->posts} p ON p.ID = sc.post_id
-			INNER JOIN {$wpdb->postmeta} rp
-				ON rp.post_id = p.ID AND rp.meta_key = '_regular_price' AND rp.meta_value <> ''
-			LEFT JOIN (
-				SELECT tr.object_id, t.slug
-				FROM {$wpdb->term_relationships} tr
-				INNER JOIN {$wpdb->term_taxonomy} tt
-					ON tt.term_taxonomy_id = tr.term_taxonomy_id AND tt.taxonomy = 'product_type'
-				INNER JOIN {$wpdb->terms} t ON t.term_id = tt.term_id
-			) pt ON pt.object_id = p.ID
-			SET sc.meta_value = rp.meta_value
-			WHERE sc.meta_key = %s
-			AND (sc.meta_value IS NULL OR sc.meta_value = '')
-			AND p.post_type IN ('product', 'product_variation')
-			AND p.post_status IN ('publish', 'private', 'draft', 'pending', 'inherit')
-			AND (pt.slug IS NULL OR pt.slug NOT IN (%s, %s, %s))",
-			$price_key,
-			$skip[0],
-			$skip[1],
-			$skip[2]
-		);
-		// Bulk meta maintenance has no equivalent Core API and is intentionally performed in one query.
-		$updated = $wpdb->query( $updated_sql ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared,WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching,PluginCheck.Security.DirectDB.UnescapedDBParameter
-
-		$inserted_sql = $wpdb->prepare(
-			"INSERT INTO {$wpdb->postmeta} (post_id, meta_key, meta_value)
-			SELECT p.ID, %s, MAX(rp.meta_value)
-			FROM {$wpdb->posts} p
-			INNER JOIN {$wpdb->postmeta} rp
-				ON rp.post_id = p.ID AND rp.meta_key = '_regular_price' AND rp.meta_value <> ''
-			LEFT JOIN {$wpdb->postmeta} sc
-				ON sc.post_id = p.ID AND sc.meta_key = %s
-			LEFT JOIN (
-				SELECT tr.object_id, t.slug
-				FROM {$wpdb->term_relationships} tr
-				INNER JOIN {$wpdb->term_taxonomy} tt
-					ON tt.term_taxonomy_id = tr.term_taxonomy_id AND tt.taxonomy = 'product_type'
-				INNER JOIN {$wpdb->terms} t ON t.term_id = tt.term_id
-			) pt ON pt.object_id = p.ID
-			WHERE p.post_type IN ('product', 'product_variation')
-			AND p.post_status IN ('publish', 'private', 'draft', 'pending', 'inherit')
-			AND (pt.slug IS NULL OR pt.slug NOT IN (%s, %s, %s))
-			AND sc.meta_id IS NULL
-			GROUP BY p.ID",
-			$price_key,
-			$price_key,
-			$skip[0],
-			$skip[1],
-			$skip[2]
-		);
-		$inserted = $wpdb->query( $inserted_sql ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared,WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching,PluginCheck.Security.DirectDB.UnescapedDBParameter
-
-		$updated  = false === $updated ? 0 : (int) $updated;
-		$inserted = false === $inserted ? 0 : (int) $inserted;
-
-		self::invalidate_product_cache( $ids );
-
 		return array(
-			'written'  => $updated + $inserted,
-			'updated'  => $updated,
-			'inserted' => $inserted,
+			'written'  => count( self::missing_product_ids() ),
+			'updated'  => 0,
+			'inserted' => 0,
 		);
 	}
 
@@ -385,34 +283,6 @@ class Brendigo_Sidrena_Cijena_Activator {
 	}
 
 	/**
-	 * Write a reference date only where sidrena date is still empty.
-	 *
-	 * @param array<int,int> $ids  Product or variation IDs.
-	 * @param string         $date Date string (d.m.Y.).
-	 */
-	private static function stamp_empty_dates( $ids, $date ) {
-		$date = sanitize_text_field( $date );
-		if ( '' === $date || ! is_array( $ids ) || array() === $ids ) {
-			return;
-		}
-
-		$meta = Brendigo_Sidrena_Cijena_Product_Meta::instance();
-
-		foreach ( $ids as $id ) {
-			$id = absint( $id );
-			if ( $id < 1 ) {
-				continue;
-			}
-			if ( '' !== $meta->get_date( $id ) ) {
-				continue;
-			}
-			$meta->set_date( $id, $date );
-		}
-
-		self::invalidate_product_cache( $ids );
-	}
-
-	/**
 	 * Drop activation/admin snapshot cursor so the admin notice does not linger.
 	 */
 	public static function clear_pending_state() {
@@ -422,26 +292,6 @@ class Brendigo_Sidrena_Cijena_Activator {
 		delete_option( self::CHILD_OPTION );
 		delete_option( self::FILL_PROMPT_OPTION );
 		wp_clear_scheduled_hook( 'sidrena_cijena_snapshot_batch' );
-	}
-
-	/**
-	 * Drop stale post-meta cache for IDs written via SQL.
-	 *
-	 * @param array<int,int> $ids Product or variation IDs.
-	 */
-	private static function invalidate_product_cache( $ids ) {
-		if ( class_exists( 'WC_Cache_Helper' ) && method_exists( 'WC_Cache_Helper', 'get_transient_version' ) ) {
-			WC_Cache_Helper::get_transient_version( 'product', true );
-		}
-
-		foreach ( $ids as $id ) {
-			$id = absint( $id );
-			if ( $id < 1 ) {
-				continue;
-			}
-			wp_cache_delete( $id, 'post_meta' );
-			clean_post_cache( $id );
-		}
 	}
 
 	/**
