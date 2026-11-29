@@ -162,6 +162,12 @@ final class AdminCatalog
             '</h2><p class="bazna-muted">Svi podaci ostaju u nacrtu do zasebne objave. ' .
             'Bazna cijena unosi se samo na temelju dokaza, a pravilo najniže cijene u 30 dana je neovisno.</p>';
 
+        if ($collection === 'on_request') {
+            $html .= '<p class="bazna-muted">Cijena na upit nije automatsko zakonsko izuzeće. '
+                . 'Unaprijed određene usporedive cijene (npr. sat rada) unesite u cjenik usluga. '
+                . 'Zasebno provjerite članak 4. obaju pravilnika NN 132/2026.</p>';
+        }
+
         $html .= '<details class="bazna-entry bazna-new-entry"' . (!$rows ? ' open' : '') .
             '><summary><strong>+ Dodaj ' . ($collection === 'outlets' ? 'poslovnicu' :
             ($collection === 'products' ? 'proizvod' : 'uslugu')) . '</strong></summary>';

@@ -57,3 +57,42 @@ sidrena_expect( 'replacement_time' === $contract['archive_retention_anchor'], 'R
 sidrena_expect( array( 'naziv', 'maloprodajna_cijena', 'poseban_oblik_prodaje', 'bazna_cijena' ) === $contract['services_required_fields'], 'Current services export fields' );
 sidrena_expect( ! empty( $contract['source_urls'] ), 'Legal sources' );
 fwrite( STDOUT, "PASS: BAZNA legal contract\n" );
+
+// Separate rulebooks and conservative exemption candidate decisions.
+require_once __DIR__ . '/../web/src/Core.php';
+$assessment = static function (array $facts, string $obligation, string $status) {
+    $wp = Brendigo_Sidrena_Cijena_Legal::assessExemption($facts, $obligation);
+    $php = \Brendigo\Bazna\Core::assessExemption($facts, $obligation);
+    sidrena_expect($wp === $php && $wp['status'] === $status &&
+        $wp['may_omit_from_feed'] === false && $wp['legal_compliance_certified'] === false,
+        'Separate rulebook, no automatic omission: ' . $obligation . '/' . $status);
+};
+$base = ['item_id' => 'fixture-1', 'evidence' => 'Dokumentirana ponuda i način obračuna',
+    'reviewed_for' => 'display', 'consumer_offer' => true, 'merchant_website' => true];
+$assessment($base + ['reason' => 'none'], 'display', 'required');
+$personal = $base + ['reason' => 'personalized_price', 'exclusive_individual_offer' => true,
+    'consumer_specific_needs' => true, 'not_objectively_comparable' => true,
+    'standard_comparable_price_element' => false];
+$assessment($personal, 'display', 'exemption_candidate');
+$assessment(array_replace($personal, ['standard_comparable_price_element' => true]), 'display', 'review_required');
+$assessment(array_replace($personal, ['not_objectively_comparable' => 'true']), 'display', 'review_required');
+$assessment($personal, 'publication', 'review_required');
+$assessment(array_replace($personal, ['reviewed_for' => 'publication']), 'publication', 'exemption_candidate');
+$assessment(array_replace($base, ['merchant_website' => false, 'reason' => 'no_website']), 'display', 'review_required');
+$assessment(array_replace($base, ['merchant_website' => false, 'reason' => 'no_website',
+    'reviewed_for' => 'publication']), 'publication', 'scope_candidate');
+$assessment($base + ['reason' => 'regulated_price', 'price_determined_by_legal_act' => true], 'display', 'review_required');
+$assessment($base + ['reason' => 'regulated_price', 'price_determined_by_legal_act' => true,
+    'legal_act' => 'Poseban propis, članak 12'], 'display', 'exemption_candidate');
+$assessment($base + ['reason' => 'dynamic_price', 'dynamic_formation' => true,
+    'no_objectively_comparable_elements' => true, 'cannot_link_elements_to_reference_date' => true,
+    'standard_comparable_price_element' => false], 'display', 'exemption_candidate');
+$assessment($base + ['reason' => 'group_or_payment_discount', 'restricted_consumer_group_or_payment' => true], 'display', 'exemption_candidate');
+$assessment($base + ['reason' => 'vending_machine', 'price_displayed_on_machine' => true], 'display', 'exemption_candidate');
+$assessment($base + ['reason' => 'intermediary_channel', 'intermediary_channel_only' => true], 'display', 'review_required');
+$assessment($base + ['reason' => 'intermediary_channel', 'intermediary_channel_only' => true,
+    'selling_or_advertising_merchant_products' => true], 'display', 'exemption_candidate');
+$assessment(array_replace($base, ['consumer_offer' => false, 'reason' => 'business_only']), 'display', 'scope_candidate');
+$assessment($base + ['reason' => 'hotel'], 'display', 'review_required');
+$assessment(array_replace($personal, ['evidence' => '']), 'display', 'review_required');
+echo "PASS: HOK obligation-specific advisory exemption assessment; cross-platform parity and fail-closed cases\n";

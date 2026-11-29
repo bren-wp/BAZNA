@@ -1080,6 +1080,75 @@ final class Core
      * historic retail price from the current price or a Shopify compareAt.
      * This contract intentionally matches WP Official_Feed::evidence_issue.
      */
+
+    /**
+     * Private advisory assessment of one price and one obligation.
+     * No status returned here grants permission to omit a published item.
+     * Facts and evidence must be separately recorded for each rulebook.
+     * Compatible with PHP 7.4 for the WordPress adapter.
+     */
+    public static function assessExemption(array $facts, string $obligation): array
+    {
+        $articles = ['display' => '1583', 'publication' => '1584'];
+        if (!isset($articles[$obligation])) {
+            throw new \InvalidArgumentException('Neispravna vrsta obveze.');
+        }
+        $result = ['obligation' => $obligation, 'rulebook' => 'NN-132-2026-' . $articles[$obligation],
+            'status' => 'review_required', 'reason' => '', 'legal_compliance_certified' => false,
+            'may_omit_from_feed' => false];
+        $reason = $facts['reason'] ?? '';
+        if (!is_string($reason)) return $result;
+        $result['reason'] = $reason;
+        $proof = $facts['evidence'] ?? '';
+        $item = $facts['item_id'] ?? '';
+        if (($facts['reviewed_for'] ?? '') !== $obligation ||
+            !is_string($item) || trim($item) === '' || strlen($item) > 800 ||
+            !is_string($proof) || strlen(trim($proof)) < 12 || strlen($proof) > 800 ||
+            preg_match('/[\x00-\x1f]/', $item . $proof)) return $result;
+        if ($reason === 'business_only') {
+            if (($facts['consumer_offer'] ?? null) === false) $result['status'] = 'scope_candidate';
+            return $result;
+        }
+        if (($facts['consumer_offer'] ?? null) !== true) return $result;
+        if ($reason === 'no_website') {
+            if ($obligation === 'publication' && ($facts['merchant_website'] ?? null) === false) {
+                $result['status'] = 'scope_candidate';
+            }
+            return $result;
+        }
+        if ($obligation === 'publication' && ($facts['merchant_website'] ?? null) !== true) return $result;
+        if ($reason === 'none') {
+            $result['status'] = 'required';
+            return $result;
+        }
+        // Each candidate concerns a concrete price, not a sector/category.
+        // Fixed comparable elements may still be subject to both obligations.
+        $conditions = [
+            'regulated_price' => ['price_determined_by_legal_act'],
+            'group_or_payment_discount' => ['restricted_consumer_group_or_payment'],
+            'personalized_price' => ['exclusive_individual_offer', 'consumer_specific_needs',
+                'not_objectively_comparable'],
+            'dynamic_price' => ['dynamic_formation', 'no_objectively_comparable_elements',
+                'cannot_link_elements_to_reference_date'],
+            'vending_machine' => ['price_displayed_on_machine'],
+            'intermediary_channel' => ['intermediary_channel_only'],
+        ];
+        if (!isset($conditions[$reason])) return $result;
+        if ($reason === 'regulated_price') {
+            $act = $facts['legal_act'] ?? '';
+            if (!is_string($act) || strlen(trim($act)) < 8 || strlen($act) > 500) return $result;
+        }
+        if (in_array($reason, ['personalized_price', 'dynamic_price'], true) &&
+            ($facts['standard_comparable_price_element'] ?? null) !== false) return $result;
+        foreach ($conditions[$reason] as $condition) {
+            if (($facts[$condition] ?? null) !== true) return $result;
+        }
+        if ($reason === 'intermediary_channel' && $obligation === 'display' &&
+            ($facts['selling_or_advertising_merchant_products'] ?? null) !== true) return $result;
+        $result['status'] = 'exemption_candidate';
+        return $result;
+    }
+
     public static function legalEvidenceIssue(array $row, string $kind): string
     {
         if (($row['historical_verified'] ?? false) !== true) return 'historical_verified';
