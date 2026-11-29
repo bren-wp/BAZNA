@@ -10,6 +10,7 @@ public sealed record OfficialOutlet(string Name,string Code,IReadOnlyList<Offici
 public sealed record OfficialPluginSnapshot(DateTimeOffset? PublishedAt,Uri PublicPricelist,Uri PublicArchive,
     IReadOnlyList<OfficialFeed> Feeds,int OutletCount)
 {
+    public string Platform { get; init; } = "wordpress";
     public string? PluginVersion { get; init; }
     public OfficialLegalContract? Legal { get; init; }
     public Uri? ArchiveApi { get; init; }
@@ -21,7 +22,9 @@ public sealed record OfficialPluginSnapshot(DateTimeOffset? PublishedAt,Uri Publ
 /// <summary>Read-only official plugin API. Does not send prices, credentials or local database contents.</summary>
 public static class OfficialPluginDiscovery
 {
-    public static Uri Endpoint(string site)
+    public static Uri Endpoint(string site) => Endpoints(site)[0];
+
+    public static IReadOnlyList<Uri> Endpoints(string site)
     {
         if(!Uri.TryCreate(site?.Trim(),UriKind.Absolute,out var uri) ||
            uri.Scheme!=Uri.UriSchemeHttps || !string.IsNullOrEmpty(uri.UserInfo) ||
@@ -29,16 +32,26 @@ public static class OfficialPluginDiscovery
            uri.HostNameType!=UriHostNameType.Dns ||
            uri.Host.Equals("localhost",StringComparison.OrdinalIgnoreCase) ||
            uri.Host.EndsWith(".local",StringComparison.OrdinalIgnoreCase))
-            throw new ArgumentException("Unesite javnu WordPress HTTPS adresu bez korisničkih podataka i parametara.",nameof(site));
+            throw new ArgumentException("Unesite javnu BAZNA HTTPS adresu bez korisničkih podataka i parametara.",nameof(site));
         string path=uri.AbsolutePath.TrimEnd('/')+"/";
         var siteRoot=new UriBuilder(uri){Path=path,Query="",Fragment=""}.Uri;
-        return new Uri(siteRoot,"wp-json/brendigo-sidrena/v1/cjenici");
+        Uri Plain(string route) => new UriBuilder(siteRoot){Query="rest_route="+Uri.EscapeDataString(route)}.Uri;
+        return new[]
+        {
+            new Uri(siteRoot,"wp-json/brendigo-sidrena/v1/cjenici"),
+            Plain("/brendigo-sidrena/v1/cjenici"),
+            new Uri(siteRoot,"wp-json/brendigo-bazna/v1/cjenici"),
+            Plain("/brendigo-bazna/v1/cjenici"),
+            new Uri(siteRoot,"bazna/v1/cjenici"),
+            new Uri(siteRoot,"apps/bazna/v1/cjenici"),
+            new Uri(siteRoot,"v1/cjenici")
+        }.Distinct().ToArray();
     }
 
     public static async Task<OfficialPluginSnapshot> FetchAsync(
         string site,HttpClient? client=null,CancellationToken token=default)
     {
-        var endpoint=Endpoint(site);
+        var endpoints=Endpoints(site);
         if(client is null)
         {
             // Validate the actual destination IP when the socket is opened, not
@@ -52,9 +65,22 @@ public static class OfficialPluginDiscovery
                 ConnectCallback=PublicNetworkAddress.ConnectAsync
             };
             using var owned=new HttpClient(handler){Timeout=TimeSpan.FromSeconds(12)};
-            return await FetchAsync(endpoint,owned,token).ConfigureAwait(false);
+            return await FetchCandidatesAsync(endpoints,owned,token).ConfigureAwait(false);
         }
-        return await FetchAsync(endpoint,client,token).ConfigureAwait(false);
+        return await FetchCandidatesAsync(endpoints,client,token).ConfigureAwait(false);
+    }
+
+    private static async Task<OfficialPluginSnapshot> FetchCandidatesAsync(
+        IReadOnlyList<Uri> endpoints,HttpClient client,CancellationToken token)
+    {
+        for(int i=0;i<endpoints.Count;i++)
+        {
+            try { return await FetchAsync(endpoints[i],client,token).ConfigureAwait(false); }
+            catch(HttpRequestException e) when(i<endpoints.Count-1 &&
+                e.StatusCode is HttpStatusCode.NotFound or HttpStatusCode.MethodNotAllowed) { }
+            catch(JsonException) when(i<endpoints.Count-1) { }
+        }
+        throw new HttpRequestException("Javni BAZNA API nije dostupan.");
     }
 
     private static async Task<OfficialPluginSnapshot> FetchAsync(Uri endpoint,HttpClient client,CancellationToken token)
@@ -63,10 +89,12 @@ public static class OfficialPluginDiscovery
         request.Headers.Accept.ParseAdd("application/json");
         using var response=await client.SendAsync(request,HttpCompletionOption.ResponseHeadersRead,token).ConfigureAwait(false);
         if((int)response.StatusCode is >=300 and <400)
-            throw new HttpRequestException("WordPress API preusmjerava na drugu adresu; provjerite HTTPS i adresu weba.");
+            throw new HttpRequestException("BAZNA API preusmjerava na drugu adresu; provjerite HTTPS i adresu weba.");
         response.EnsureSuccessStatusCode();
+        if(response.StatusCode!=HttpStatusCode.OK)
+            throw new HttpRequestException("Javni BAZNA odgovor nije potpun.");
         if(response.Content.Headers.ContentLength is >131072)
-            throw new InvalidDataException("Odgovor WordPress API-ja je prevelik.");
+            throw new InvalidDataException("Odgovor BAZNA API-ja je prevelik.");
         await using var stream=await response.Content.ReadAsStreamAsync(token).ConfigureAwait(false);
         using var storage=new MemoryStream();
         byte[] buffer=new byte[8192];
@@ -74,7 +102,7 @@ public static class OfficialPluginDiscovery
         {
             int read=await stream.ReadAsync(buffer,token).ConfigureAwait(false);
             if(read==0)break;
-            if(storage.Length+read>131072)throw new InvalidDataException("WordPress odgovor prelazi dopuštenu veličinu.");
+            if(storage.Length+read>131072)throw new InvalidDataException("BAZNA odgovor prelazi dopuštenu veličinu.");
             storage.Write(buffer,0,read);
         }
         return Parse(storage.ToArray(),endpoint);
@@ -94,7 +122,7 @@ public static class OfficialPluginDiscovery
         Uri Url(string field)
         {
             if(!root.TryGetProperty(field,out var value) || value.ValueKind!=JsonValueKind.String)
-                throw new InvalidDataException("Nedostaje javni WordPress podatak: "+field);
+                throw new InvalidDataException("Nedostaje javni BAZNA podatak: "+field);
             return SecureUrl(value.GetString(),endpoint);
         }
         Uri? OptionalUrl(string field)
@@ -102,7 +130,7 @@ public static class OfficialPluginDiscovery
             if(!root.TryGetProperty(field,out var value) || value.ValueKind==JsonValueKind.Null)
                 return null;
             if(value.ValueKind!=JsonValueKind.String)
-                throw new InvalidDataException("Neispravan URL u WordPress odgovoru: "+field);
+                throw new InvalidDataException("Neispravan URL u BAZNA odgovoru: "+field);
             var text=value.GetString();
             return string.IsNullOrWhiteSpace(text)?null:SecureUrl(text,endpoint);
         }
@@ -110,6 +138,23 @@ public static class OfficialPluginDiscovery
            apiVersion.ValueKind!=JsonValueKind.Number || !apiVersion.TryGetInt32(out var version) ||
            version!=1)
             throw new InvalidDataException("Nepodržana verzija BAZNA javnog API-ja.");
+        var platform=root.TryGetProperty("platform",out var platformField)
+            ? (platformField.ValueKind==JsonValueKind.String ? platformField.GetString() : null)
+            : "wordpress";
+        if(platform is not ("wordpress" or "web" or "joomla" or "drupal" or "shopify"))
+            throw new InvalidDataException("Nepoznata BAZNA platforma.");
+        if(root.TryGetProperty("connection",out var connection) && connection.ValueKind!=JsonValueKind.Null)
+        {
+            if(connection.ValueKind!=JsonValueKind.Object ||
+               !connection.TryGetProperty("mode",out var mode) || mode.ValueKind!=JsonValueKind.String ||
+               mode.GetString()!="public_read_only" ||
+               !connection.TryGetProperty("authentication_required",out var auth) || auth.ValueKind!=JsonValueKind.False ||
+               !connection.TryGetProperty("csv_publication_required",out var csvRequired) || csvRequired.ValueKind!=JsonValueKind.True)
+                throw new InvalidDataException("BAZNA zahtijeva javno čitanje bez prijave.");
+            if(connection.TryGetProperty("rest_endpoint",out var rest) && rest.ValueKind==JsonValueKind.String &&
+                !string.IsNullOrWhiteSpace(rest.GetString()))
+                SecureUrl(rest.GetString(),endpoint);
+        }
         var cjenik=Url("cjenik");
         var archive=Url("archive");
         var archiveApi=OptionalUrl("type_archive");
@@ -128,8 +173,13 @@ public static class OfficialPluginDiscovery
                 throw new InvalidDataException("Nedostaju javni podaci za "+kind);
             foreach(var format in new[]{"csv","xml"})
             {
-                if(!type.TryGetProperty(format,out var value)||value.ValueKind!=JsonValueKind.String)
+                if(!type.TryGetProperty(format,out var value))
+                {
+                    if(format=="xml")continue; // Older PHP adapters advertise CSV only.
                     throw new InvalidDataException("Nedostaje format: "+kind+"/"+format);
+                }
+                if(value.ValueKind!=JsonValueKind.String)
+                    throw new InvalidDataException("Nevaljan format: "+kind+"/"+format);
                 list.Add(new OfficialFeed(kind,format,SecureUrl(value.GetString(),endpoint)));
             }
         }
@@ -191,9 +241,13 @@ public static class OfficialPluginDiscovery
                             throw new InvalidDataException("Nedostaju izvori poslovnice za "+kind);
                         foreach(var format in new[]{"csv","xml"})
                         {
-                            if(!sources.TryGetProperty(format,out var link) ||
-                               link.ValueKind!=JsonValueKind.String)
+                            if(!sources.TryGetProperty(format,out var link))
+                            {
+                                if(format=="xml")continue;
                                 throw new InvalidDataException("Nedostaje format poslovnice: "+kind+"/"+format);
+                            }
+                            if(link.ValueKind!=JsonValueKind.String)
+                                throw new InvalidDataException("Nevaljan format poslovnice: "+kind+"/"+format);
                             outletFeeds.Add(new OfficialFeed(kind,format,SecureUrl(link.GetString(),endpoint)));
                         }
                     }
@@ -203,12 +257,12 @@ public static class OfficialPluginDiscovery
         }
         var pluginVersion = root.TryGetProperty("plugin_version",out var v) && v.ValueKind==JsonValueKind.String
             ? v.GetString() : null;
-        if(pluginVersion is {Length: >32})throw new InvalidDataException("Verzija WordPress dodatka nije valjana.");
+        if(pluginVersion is {Length: >32})throw new InvalidDataException("Verzija BAZNA dodatka nije valjana.");
         var legal=OfficialLegalContract.ParseOptional(root);
         return new OfficialPluginSnapshot(published,cjenik,archive,list,outlets.Count)
         {
             ArchiveApi=archiveApi,CombinedFeed=combined,Outlets=outlets,
-            PluginVersion=pluginVersion,Legal=legal,OfficialFeeds=official
+            Platform=platform!,PluginVersion=pluginVersion,Legal=legal,OfficialFeeds=official
         };
     }
 

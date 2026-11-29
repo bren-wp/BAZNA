@@ -26,3 +26,9 @@ Existing public routes, storage schemas and package identity are intentionally p
 - Drupal and Shopify now expose their advertised public archive landing pages; PHP archive labels distinguish XML and CSV.
 - WordPress pruning protects all active named outlet files even when their publication date is older than 31 days, so future replacement can retain the original. Added regression coverage for a 70-day-old active outlet and its replacement hold.
 - Product README is user-facing; technical operations moved to separate documentation. Real reference screenshots are still required for visual acceptance.
+
+## Dependency and desktop interoperability follow-up
+- Remove repository Dependabot version-update configuration; security alert settings are separate GitHub repository controls.
+- Update Compose BOM to 2026.11.01, Lifecycle to 2.11.1, Gradle CI to 9.9.3 and SQLite to the verified 8.0.34 servicing release. Keep existing application identities and .NET 8 target during migration testing.
+- Windows discovers public v1 feeds from all five CMS platforms and accepts legacy CSV-only responses. Shared Core advertises existing XML routes for all outlets. Public read compatibility does not implement authenticated writes or bidirectional synchronization on non-WordPress platforms.
+- Restore current release version in product README to satisfy existing brand check.

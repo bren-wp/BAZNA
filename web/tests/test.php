@@ -307,6 +307,13 @@ foreach ([
 check($index['feeds']['proizvodi']['available_csv'] === true &&
     $index['outlets'][0]['address'] === 'Korzo 12, Rijeka', 'public outlet discovery');
 check($index['platform'] === 'joomla', 'platform name');
+foreach (['web','joomla','drupal','shopify'] as $platform) {
+    $platformIndex = $core->discovery($platform);
+    check($platformIndex['platform'] === $platform &&
+        str_ends_with($platformIndex['feeds']['proizvodi']['xml'], '/proizvodi/xml') &&
+        str_ends_with($platformIndex['outlets'][0]['feeds']['usluge']['xml'], '/usluge/xml?oznaka=RI-01'),
+        'Public CSV/XML discovery parity: ' . $platform);
+}
 check($index['legal']['effective_from'] === '2026-11-17' &&
     $index['legal']['historical_price_verification_required'] === true, 'legal contract');
 check($index['publication']['compliance_certified'] === false, 'no false legal certification');

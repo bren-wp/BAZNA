@@ -1033,6 +1033,8 @@ final class Core
             ];
             $feeds[$kind] = [
                 'csv' => $endpoint . '/' . $kind . '/csv',
+                'xml' => $endpoint . '/' . $kind . '/xml',
+                'available_xml' => isset($published['published_at']),
                 'available_csv' => isset($published['published_at']),
             ];
         }
@@ -1042,6 +1044,8 @@ final class Core
             foreach (self::KINDS as $kind) {
                 $o['feeds'][$kind] = [
                     'csv' => $feeds[$kind]['csv'] . '?oznaka=' . rawurlencode($outlet['code']),
+                    'xml' => $feeds[$kind]['xml'] . '?oznaka=' . rawurlencode($outlet['code']),
+                    'available_xml' => true,
                     'available_csv' => true,
                 ];
             }
