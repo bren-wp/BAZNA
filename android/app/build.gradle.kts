@@ -15,8 +15,8 @@ android {
         applicationId = "com.brendigo.bazna"
         minSdk = 26
         targetSdk = 36
-        versionCode = 30
-        versionName = "1.5.27"
+        versionCode = 31
+        versionName = "1.5.28"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
