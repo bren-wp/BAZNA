@@ -228,7 +228,7 @@ class Brendigo_Sidrena_Cijena_Admin {
 							$this->render_tab_pregled( $settings, $export );
 						} elseif ( 'proizvodi' === $tab ) {
 							$this->render_tab_proizvodi();
-						} elseif ( 'iznimke' === $tab && ! Brendigo_Sidrena_Cijena_Plugin::woocommerce_active() ) {
+						} elseif ( 'iznimke' === $tab ) {
 							include BRENDIGO_SIDRENA_CIJENA_PATH . 'includes/admin/tab-iznimke.php';
 						} elseif ( 'uvoz-izvoz' === $tab ) {
 							$this->render_tab_uvoz_izvoz();
@@ -259,7 +259,7 @@ class Brendigo_Sidrena_Cijena_Admin {
 
 	/** Authenticated native form uses the same server-side REST validator. */
 	public function handle_legal_review() {
-		if ( true !== Brendigo_Sidrena_Cijena_Sync_Draft::authorize() ||
+		if ( ! is_ssl() || ! Brendigo_Sidrena_Cijena_Plugin::current_user_can_manage() ||
 			'POST' !== ( $_SERVER['REQUEST_METHOD'] ?? '' ) ) {
 			wp_die( esc_html__( 'Nedovoljne ovlasti za procjenu.', 'brendigo-sidrena-cijena' ), '', array( 'response' => 403 ) );
 		}
@@ -267,14 +267,16 @@ class Brendigo_Sidrena_Cijena_Admin {
 		// phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- Strict typed allowlist and length checks in form_review_payload and record_legal_review; preserve documentary text.
 		$post = wp_unslash( $_POST );
 		$payload = Brendigo_Sidrena_Cijena_Sync_Draft::form_review_payload( $post );
-		if ( is_wp_error( $payload ) ) {
+		$woo = Brendigo_Sidrena_Cijena_Plugin::woocommerce_active();
+		if ( is_wp_error( $payload ) || ( $post['review_source'] ?? '' ) !== ( $woo ? 'woocommerce' : 'standalone' ) ) {
 			wp_safe_redirect( add_query_arg( 'review_result', 'invalid', $this->get_settings_tab_url( 'iznimke' ) ) );
 			exit;
 		}
 		$request = new WP_REST_Request( 'POST' );
 		$request->set_url_params( $payload['route'] );
 		$request->set_body( wp_json_encode( $payload['body'] ) );
-		$result = Brendigo_Sidrena_Cijena_Sync_Draft::record_legal_review( $request );
+		$result = $woo ? Brendigo_Sidrena_Cijena_Sync_Draft::record_woo_legal_review( $request )
+			: Brendigo_Sidrena_Cijena_Sync_Draft::record_legal_review( $request );
 		wp_safe_redirect( add_query_arg( array(
 			'review_id' => $payload['route']['id'],
 			'obligation' => $payload['route']['obligation'],
@@ -304,12 +306,10 @@ class Brendigo_Sidrena_Cijena_Admin {
 			'icon'  => 'dashicons-products',
 		);
 
-		if ( ! Brendigo_Sidrena_Cijena_Plugin::woocommerce_active() ) {
-			$tabs['iznimke'] = array(
-				'label' => __( 'Zakonske iznimke', 'brendigo-sidrena-cijena' ),
-				'icon'  => 'dashicons-shield',
-			);
-		}
+		$tabs['iznimke'] = array(
+			'label' => __( 'Zakonske iznimke', 'brendigo-sidrena-cijena' ),
+			'icon'  => 'dashicons-shield',
+		);
 		$tabs['postavke'] = array(
 			'label' => __( 'Postavke', 'brendigo-sidrena-cijena' ),
 			'icon'  => 'dashicons-admin-generic',

@@ -4,7 +4,7 @@
  * @package Brendigo_Sidrena_Cijena
  */
 defined( 'ABSPATH' ) || exit;
-if ( true !== Brendigo_Sidrena_Cijena_Sync_Draft::authorize() ) {
+if ( ! is_ssl() || ! Brendigo_Sidrena_Cijena_Plugin::current_user_can_manage() ) {
     echo '<p>' . esc_html__( 'Za pristup registru potrebna je ovlaštena HTTPS prijava.', 'brendigo-sidrena-cijena' ) . '</p>';
     return;
 }
@@ -16,7 +16,8 @@ $review_page = isset( $_GET['review_page'] ) && is_string( $_GET['review_page'] 
 if ( ! in_array( $obligation, array( 'display', 'publication' ), true ) ) $obligation = 'display';
 if ( ! preg_match( '/^[1-9][0-9]{0,11}$/D', $review_id ) ) $review_id = '';
 $url = $this->get_settings_tab_url( 'iznimke' );
-$rows = Brendigo_Sidrena_Cijena_Catalog::instance()->all();
+$woo = Brendigo_Sidrena_Cijena_Plugin::woocommerce_active();
+$rows = $woo ? array() : Brendigo_Sidrena_Cijena_Catalog::instance()->all();
 $reasons = array(
     'none' => 'Nema iznimke', 'regulated_price' => 'Cijena uređena posebnim propisom',
     'group_or_payment_discount' => 'Popust za skupinu potrošača ili način plaćanja',
@@ -50,7 +51,10 @@ $statuses = array(
 <section class="sidrena-cijena-card">
     <h2>Zakonske iznimke</h2>
     <p>Procijenite konkretnu cijenu zasebno prema oba pravilnika NN 132/2026. Procjena ne uklanja stavku iz cjenika i nije pravna potvrda. U dokaz ne unosite osobne podatke.</p>
-    <?php if ( '' === $review_id ) : ?>
+    <?php if ( '' === $review_id && $woo ) : ?>
+        <p>Odaberite pojedinačni proizvod ili varijaciju u WooCommerce katalogu.</p>
+        <a class="button button-primary" href="<?php echo esc_url( $this->get_settings_tab_url( 'proizvodi' ) ); ?>">Otvori katalog proizvoda</a>
+    <?php elseif ( '' === $review_id ) : ?>
         <h3>Odaberite stavku</h3>
         <?php if ( ! $rows ) : ?><p>Nema stavki za procjenu.</p><?php endif; ?>
         <ul>
@@ -64,13 +68,18 @@ $statuses = array(
     <?php else :
         $request = new WP_REST_Request( 'GET' );
         $request->set_url_params( array( 'id' => $review_id, 'obligation' => $obligation ) );
-        $response = Brendigo_Sidrena_Cijena_Sync_Draft::read_legal_review( $request );
+        $response = $woo ? Brendigo_Sidrena_Cijena_Sync_Draft::read_woo_legal_review( $request )
+            : Brendigo_Sidrena_Cijena_Sync_Draft::read_legal_review( $request );
         ?>
         <p><a class="button" href="<?php echo esc_url( $url ); ?>">Sve stavke</a></p>
         <?php if ( is_wp_error( $response ) ) : ?>
             <p role="alert">Procjena nije dostupna. Provjerite stavku i integritet registra.</p>
         <?php else :
             $state = $response->get_data();
+            if ( $woo ) {
+                $source = Brendigo_Sidrena_Cijena_Sync_Draft::read_woo_source( $request );
+                if ( ! is_wp_error( $source ) ) echo '<h3>' . esc_html( $source->get_data()['source']['name'] ) . '</h3>';
+            }
             foreach ( $rows as $row ) {
                 if ( (string) $row['id'] === $review_id ) {
                     echo '<h3>' . esc_html( $row['naziv'] ) . '</h3>';
@@ -93,7 +102,8 @@ $statuses = array(
             <form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>">
                 <?php wp_nonce_field( 'bazna_legal_review' ); ?>
                 <?php foreach ( array( 'action' => 'bazna_legal_review', 'review_id' => $review_id, 'obligation' => $obligation,
-                    'row_revision' => $state['row_revision'], 'register_head' => $state['register_head'] ) as $name => $value ) : ?>
+                    'row_revision' => $state['row_revision'], 'register_head' => $state['register_head'],
+                    'review_source' => $woo ? 'woocommerce' : 'standalone' ) as $name => $value ) : ?>
                     <input type="hidden" name="<?php echo esc_attr( $name ); ?>" value="<?php echo esc_attr( $value ); ?>">
                 <?php endforeach; ?>
                 <p><label>Osnova procjene <select name="reason" required><option value="">Odaberite</option>

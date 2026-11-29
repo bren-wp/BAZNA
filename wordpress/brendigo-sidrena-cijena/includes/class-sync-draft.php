@@ -11,6 +11,18 @@ final class Brendigo_Sidrena_Cijena_Sync_Draft {
     const MAX_ROWS = 5000;
 
     public static function register() {
+        register_rest_route( 'brendigo-bazna/v1', '/sync/woo-legal-review/(?P<id>[1-9][0-9]{0,11})/(?P<obligation>display|publication)', array(
+            array(
+                'methods' => WP_REST_Server::READABLE,
+                'callback' => array( __CLASS__, 'read_woo_legal_review' ),
+                'permission_callback' => array( __CLASS__, 'authorize_woo' ),
+            ),
+            array(
+                'methods' => WP_REST_Server::CREATABLE,
+                'callback' => array( __CLASS__, 'record_woo_legal_review' ),
+                'permission_callback' => array( __CLASS__, 'authorize_woo' ),
+            ),
+        ) );
         register_rest_route( 'brendigo-bazna/v1', '/sync/legal-review/(?P<id>[1-9][0-9]{0,11})/(?P<obligation>display|publication)', array(
             array(
                 'methods' => WP_REST_Server::READABLE,
@@ -66,7 +78,7 @@ final class Brendigo_Sidrena_Cijena_Sync_Draft {
         if ( ! Brendigo_Sidrena_Cijena_Plugin::woocommerce_active() || ! function_exists( 'wc_get_product' ) ) {
             return new WP_Error( 'bazna_woo_unavailable', 'WooCommerce nije dostupan.', array( 'status' => 409 ) );
         }
-        $id = $request ? $request->get_param( 'id' ) : null;
+        $id = $request ? ( $request->get_url_params()['id'] ?? null ) : null;
         if ( ! is_scalar( $id ) || ! preg_match( '/^[1-9][0-9]{0,11}$/D', (string) $id ) ||
             ! current_user_can( 'edit_post', (int) $id ) ) {
             return new WP_Error( 'bazna_woo_forbidden', 'Stavka nije dostupna za pregled.', array( 'status' => 403 ) );
@@ -77,7 +89,7 @@ final class Brendigo_Sidrena_Cijena_Sync_Draft {
     public static function read_woo_source( $request ) {
         $permission = self::authorize_woo( $request );
         if ( true !== $permission ) return $permission;
-        $product = wc_get_product( (int) $request->get_param( 'id' ) );
+        $product = wc_get_product( (int) ( $request->get_url_params()['id'] ?? null ) );
         if ( ! $product instanceof WC_Product ||
             ! $product->is_type( array( 'simple', 'variation' ) ) ||
             'trash' === $product->get_status( 'edit' ) ) {
@@ -117,8 +129,8 @@ final class Brendigo_Sidrena_Cijena_Sync_Draft {
      * Authenticated operator can recover the same intent after lost response.
      */
     private static function woo_intent_key( $request ) {
-        $id = (string) $request->get_param( 'id' );
-        $intent = $request->get_param( 'intent' );
+        $id = (string) ( $request->get_url_params()['id'] ?? null );
+        $intent = ( $request->get_url_params()['intent'] ?? null );
         if ( ! is_string( $intent ) || ! preg_match( '/^[a-f0-9]{32}$/D', $intent ) ) {
             return '';
         }
@@ -202,7 +214,7 @@ final class Brendigo_Sidrena_Cijena_Sync_Draft {
             $record = array(
                 'schema' => 1,
                 'product_id' => $source['id'],
-                'intent_id' => (string) $request->get_param( 'intent' ),
+                'intent_id' => (string) ( $request->get_url_params()['intent'] ?? null ),
                 'operator_id' => get_current_user_id(),
                 'created_at' => gmdate( 'c' ),
                 'expected_revision' => $input['expected_revision'],
@@ -229,7 +241,7 @@ final class Brendigo_Sidrena_Cijena_Sync_Draft {
         }
         if ( ! is_array( $existing ) ||
             ( $existing['product_id'] ?? null ) !== $source['id'] ||
-            ( $existing['intent_id'] ?? null ) !== $request->get_param( 'intent' ) ||
+            ( $existing['intent_id'] ?? null ) !== ( $request->get_url_params()['intent'] ?? null ) ||
             ( $existing['expected_revision'] ?? null ) !== $input['expected_revision'] ||
             ( $existing['regular_price'] ?? null ) !== $input['regular_price'] ) {
             return new WP_Error( 'bazna_woo_intent_reuse', 'Oznaka nacrta već pripada drugom zahtjevu ili spremanje nije potvrđeno.', array( 'status' => 409 ) );
@@ -265,8 +277,8 @@ final class Brendigo_Sidrena_Cijena_Sync_Draft {
      * Atomic CAS protects the history against competing BAZNA writers.
      * No price or publication change is performed by either endpoint.
      */
-    private static function legal_review_state( $request ) {
-        $permission = self::authorize( $request );
+    private static function legal_review_state( $request, $woo = false ) {
+        $permission = $woo ? self::authorize_woo( $request ) : self::authorize( $request );
         if ( true !== $permission ) return $permission;
         $params = $request->get_url_params();
         $id = $params['id'] ?? '';
@@ -275,16 +287,38 @@ final class Brendigo_Sidrena_Cijena_Sync_Draft {
             ! in_array( $obligation, array( 'display', 'publication' ), true ) ) {
             return new WP_Error( 'bazna_legal_subject', 'Neispravna stavka ili obveza.', array( 'status' => 400 ) );
         }
-        wp_cache_delete( Brendigo_Sidrena_Cijena_Catalog::OPTION_KEY, 'options' );
-        wp_cache_delete( 'alloptions', 'options' );
-        $catalog = Brendigo_Sidrena_Cijena_Catalog::instance();
-        $catalog->refresh_for_sync();
-        $matches = array_values( array_filter( $catalog->all(), static function( $row ) use ( $id ) {
-            return (string) ( $row['id'] ?? '' ) === $id;
-        } ) );
-        if ( count( $matches ) !== 1 ) return new WP_Error( 'bazna_legal_missing', 'Stavka nije dostupna ili nije jedinstvena.', array( 'status' => 409 ) );
-        $row_revision = self::revision( $matches );
-        $key = 'bazna_legal_review_v1_' . $id . '_' . $obligation;
+        if ( $woo ) {
+            $response = self::read_woo_source( $request );
+            if ( is_wp_error( $response ) ) return $response;
+            $source = $response->get_data()['source'];
+            $meta = Brendigo_Sidrena_Cijena_Product_Meta::instance();
+            $product_id = (int) $id;
+            // Bind the advisory decision to both the stored Woo price and
+            // the documentary reference-price fields, not just the ID.
+            $evidence = array(
+                'base_price' => $meta->get_price( $product_id ),
+                'reference_date' => $meta->get_date( $product_id ),
+                'historical_source' => $meta->get_historical_source( $product_id ),
+                'reference_scope' => $meta->get_reference_scope( $product_id ),
+                'historical_method' => $meta->get_historical_method( $product_id ),
+                'verified' => $meta->is_historical_verified( $product_id ),
+                'visibility' => $meta->get_cjenik_visibility( $product_id ),
+            );
+            $row_revision = self::revision( array( $source, $evidence ) );
+            // Native product IDs can overlap with standalone row IDs.
+            $key = 'bazna_legal_review_v1_woo_' . $id . '_' . $obligation;
+        } else {
+            wp_cache_delete( Brendigo_Sidrena_Cijena_Catalog::OPTION_KEY, 'options' );
+            wp_cache_delete( 'alloptions', 'options' );
+            $catalog = Brendigo_Sidrena_Cijena_Catalog::instance();
+            $catalog->refresh_for_sync();
+            $matches = array_values( array_filter( $catalog->all(), static function( $row ) use ( $id ) {
+                return (string) ( $row['id'] ?? '' ) === $id;
+            } ) );
+            if ( count( $matches ) !== 1 ) return new WP_Error( 'bazna_legal_missing', 'Stavka nije dostupna ili nije jedinstvena.', array( 'status' => 409 ) );
+            $row_revision = self::revision( $matches );
+            $key = 'bazna_legal_review_v1_' . $id . '_' . $obligation;
+        }
         wp_cache_delete( $key, 'options' );
         wp_cache_delete( 'notoptions', 'options' );
         $stored = get_option( $key, null );
@@ -302,6 +336,8 @@ final class Brendigo_Sidrena_Cijena_Sync_Draft {
             unset( $unsigned['hash'] );
             if ( ( $event['sequence'] ?? null ) !== ++$sequence || ( $event['previous'] ?? null ) !== $head ||
                 ( $event['id'] ?? null ) !== $id || ( $event['obligation'] ?? null ) !== $obligation ||
+                ( $woo && ( $event['source'] ?? null ) !== 'woocommerce' ) ||
+                ( ! $woo && isset( $event['source'] ) && $event['source'] !== 'standalone' ) ||
                 ! is_string( $hash ) || ! hash_equals( $hash, hash( 'sha256', wp_json_encode( $unsigned, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES ) ) ) ) {
                 return new WP_Error( 'bazna_legal_corrupt', 'Integritet registra nije potvrđen.', array( 'status' => 503 ) );
             }
@@ -309,7 +345,7 @@ final class Brendigo_Sidrena_Cijena_Sync_Draft {
         }
         if ( ( $register['head'] ?? null ) !== $head ) return new WP_Error( 'bazna_legal_corrupt', 'Neispravna kontrolna vrijednost.', array( 'status' => 503 ) );
         return array( 'id' => $id, 'obligation' => $obligation, 'row_revision' => $row_revision,
-            'key' => $key, 'stored' => $stored, 'register' => $register );
+            'key' => $key, 'stored' => $stored, 'register' => $register, 'woo' => $woo );
     }
 
     private static function legal_review_response( $state ) {
@@ -319,6 +355,7 @@ final class Brendigo_Sidrena_Cijena_Sync_Draft {
             ( $last['row_revision'] === $state['row_revision'] ? $last['assessment']['status'] : 'stale_review_required' );
         return self::no_store( array(
             'schema' => 1, 'mode' => 'legal_review', 'id' => $state['id'], 'obligation' => $state['obligation'],
+            'source' => $state['woo'] ? 'woocommerce' : 'standalone',
             'row_revision' => $state['row_revision'], 'register_head' => $register['head'],
             'sequence' => count( $register['events'] ), 'status' => $status,
             'events' => array_slice( $register['events'], -20 ),
@@ -331,8 +368,21 @@ final class Brendigo_Sidrena_Cijena_Sync_Draft {
         return is_wp_error( $state ) ? $state : self::legal_review_response( $state );
     }
 
+    public static function read_woo_legal_review( $request ) {
+        $state = self::legal_review_state( $request, true );
+        return is_wp_error( $state ) ? $state : self::legal_review_response( $state );
+    }
+
+    public static function record_woo_legal_review( $request ) {
+        return self::record_legal_review_internal( $request, true );
+    }
+
     public static function record_legal_review( $request ) {
-        $state = self::legal_review_state( $request );
+        return self::record_legal_review_internal( $request, false );
+    }
+
+    private static function record_legal_review_internal( $request, $woo ) {
+        $state = self::legal_review_state( $request, $woo );
         if ( is_wp_error( $state ) ) return $state;
         $body = $request->get_body();
         $input = is_string( $body ) && strlen( $body ) <= 8192 ? json_decode( $body, true ) : null;
@@ -374,6 +424,7 @@ final class Brendigo_Sidrena_Cijena_Sync_Draft {
             'id' => $state['id'], 'obligation' => $state['obligation'], 'row_revision' => $state['row_revision'],
             'operator_id' => get_current_user_id(), 'created_at' => gmdate( 'c' ),
             'facts' => $facts, 'assessment' => $assessment );
+        if ( $woo ) $event['source'] = 'woocommerce';
         $event['hash'] = hash( 'sha256', wp_json_encode( $event, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES ) );
         $register['events'][] = $event;
         $register['head'] = $event['hash'];
@@ -396,7 +447,7 @@ final class Brendigo_Sidrena_Cijena_Sync_Draft {
         wp_cache_delete( 'alloptions', 'options' );
         if ( 1 !== $written ) return new WP_Error( 'bazna_legal_conflict', 'Spremanje nije potvrđeno. Ponovno preuzmite registar.', array( 'status' => 409 ) );
         // Re-read the catalog so a concurrent price edit is reported as stale.
-        return self::read_legal_review( $request );
+        return $woo ? self::read_woo_legal_review( $request ) : self::read_legal_review( $request );
     }
 
     /** WP Application Passwords or nonce-authenticated sessions; always HTTPS. */

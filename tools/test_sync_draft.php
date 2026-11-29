@@ -198,22 +198,22 @@ $delete['confirm_delete'] = true;
 $deleted = $sync::write( new SyncRequest( $delete ) );
 sync_check( $deleted instanceof SyncResponse && $GLOBALS['sync_rows'] === array(), 'Explicit delete updates only draft' );
 $GLOBALS['sync_woo'] = true;
-$source = $sync::read_woo_source( new SyncRequest( ['id' => 7] ) );
+$source = $sync::read_woo_source( new SyncRequest( [], ['id' => '7'] ) );
 sync_check( $source instanceof SyncResponse && $source->data['mode'] === 'woo_source_readonly' &&
     $source->data['writable'] === false && $source->data['legal_compliance_certified'] === false &&
     $source->data['source']['currency'] === 'EUR', 'Woo source is read-only and not a legal certification' );
 $GLOBALS['woo_price'] = '13.00';
-$changedSource = $sync::read_woo_source( new SyncRequest( ['id' => 7] ) );
+$changedSource = $sync::read_woo_source( new SyncRequest( [], ['id' => '7'] ) );
 sync_check( $changedSource->data['revision'] !== $source->data['revision'], 'Changed source price invalidates revision' );
 $GLOBALS['woo_parent'] = 8;
-sync_check( $sync::read_woo_source( new SyncRequest( ['id' => 7] ) ) instanceof WP_Error, 'Parent edit capability required' );
+sync_check( $sync::read_woo_source( new SyncRequest( [], ['id' => '7'] ) ) instanceof WP_Error, 'Parent edit capability required' );
 $GLOBALS['woo_parent'] = 0;
 $GLOBALS['woo_type'] = 'variable';
-sync_check( $sync::read_woo_source( new SyncRequest( ['id' => 7] ) ) instanceof WP_Error, 'Variable group is not an editable price' );
-sync_check( $sync::read_woo_source( new SyncRequest( ['id' => 8] ) ) instanceof WP_Error, 'Unauthorized product rejected' );
+sync_check( $sync::read_woo_source( new SyncRequest( [], ['id' => '7'] ) ) instanceof WP_Error, 'Variable group is not an editable price' );
+sync_check( $sync::read_woo_source( new SyncRequest( [], ['id' => '8'] ) ) instanceof WP_Error, 'Unauthorized product rejected' );
 $GLOBALS['woo_type'] = 'simple';
 $GLOBALS['woo_price'] = '12.00';
-$source = $sync::read_woo_source(new SyncRequest(['id' => 7]))->data;
+$source = $sync::read_woo_source(new SyncRequest([], ['id' => '7']))->data;
 $route = ['id' => '7', 'intent' => str_repeat('a', 32)];
 $proposal = ['expected_revision' => $source['revision'], 'regular_price' => '14.50'];
 $staged = $sync::stage_woo_intent(new SyncRequest($proposal, $route));
@@ -273,3 +273,38 @@ sync_check($sync::form_review_payload(array_replace($native, ['review_id'=>['1']
 sync_check($sync::form_review_payload(array_replace($native, ['facts'=>['reason'=>'yes']])) instanceof WP_Error, 'Native form rejects text-field override');
 sync_check($sync::form_review_payload(array_replace($native, ['facts'=>['consumer_offer'=>'true']])) instanceof WP_Error, 'Native form rejects unknown boolean encoding');
 echo "PASS: native regulatory form request conversion\n";
+
+class Brendigo_Sidrena_Cijena_Product_Meta {
+    public static function instance() { return new self(); }
+    public function get_price($id) { return $GLOBALS['woo_base'] ?? '8.00'; }
+    public function get_date($id) { return '2026-09-10'; }
+    public function get_historical_source($id) { return 'Dokaz'; }
+    public function get_reference_scope($id) { return 'general_goods_services'; }
+    public function get_historical_method($id) { return 'reference_day'; }
+    public function is_historical_verified($id) { return true; }
+    public function get_cjenik_visibility($id) { return 'auto'; }
+}
+$GLOBALS['sync_manager'] = true;
+$GLOBALS['sync_woo'] = true;
+$GLOBALS['woo_type'] = 'simple';
+$GLOBALS['woo_parent'] = 0;
+$GLOBALS['woo_price'] = '12.00';
+$route = ['id'=>'7','obligation'=>'display'];
+$state = $sync::read_woo_legal_review(new SyncRequest([], $route))->data;
+sync_check($state['source'] === 'woocommerce' && $state['sequence'] === 0, 'Woo native subject uses separate register');
+$input = ['row_revision'=>$state['row_revision'], 'register_head'=>$state['register_head'],
+    'facts'=>['reason'=>'none','evidence'=>'Provjera dokumentacije trgovca','consumer_offer'=>true]];
+$record = $sync::record_woo_legal_review(new SyncRequest($input, $route));
+sync_check($record instanceof SyncResponse && $record->data['sequence'] === 1 &&
+    $record->data['events'][0]['source'] === 'woocommerce' && $record->data['may_omit_from_feed'] === false, 'Woo legal evidence stored privately');
+sync_check($GLOBALS['woo_price'] === '12.00', 'Woo legal review cannot change live price');
+$GLOBALS['woo_base'] = '9.00';
+sync_check($sync::read_woo_legal_review(new SyncRequest([], $route))->data['status'] === 'stale_review_required', 'Changed base evidence invalidates assessment');
+sync_check($sync::read_woo_legal_review(new SyncRequest(['id'=>'7'], ['id'=>'8','obligation'=>'display'])) instanceof WP_Error, 'Body cannot override unauthorized URL subject');
+$GLOBALS['woo_parent'] = 8;
+sync_check($sync::read_woo_legal_review(new SyncRequest([], $route)) instanceof WP_Error, 'Parent permission required');
+$GLOBALS['woo_parent'] = 0;
+$GLOBALS['sync_woo'] = false;
+$GLOBALS['sync_rows'] = [['id'=>'7','naziv'=>'Manual','cijena_redovna'=>'10,00']];
+sync_check($sync::read_legal_review(new SyncRequest([], $route))->data['sequence'] === 0, 'Woo and standalone IDs cannot share history');
+echo "PASS: native Woo legal review, source isolation and stale evidence\n";
