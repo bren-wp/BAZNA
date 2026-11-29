@@ -20,3 +20,9 @@ Baseline: a591049db6b5a087c1ead070d485fb2395c11333. Applicable regulations: [NN 
 - Distribution: build and checksum all platform packages, verify existing user migration, use correct WordPress.org slug, Android application ID and signing credentials. No legal certification or stable production release until evidence is collected.
 
 Existing public routes, storage schemas and package identity are intentionally preserved. Real merchant historical data and production credentials are not available in this audit.
+
+## Follow-up fixes in the same PR
+- Android accepts Drupal discovery and displays the actual platform name, with same-origin HTTPS checks unchanged.
+- Drupal and Shopify now expose their advertised public archive landing pages; PHP archive labels distinguish XML and CSV.
+- WordPress pruning protects all active named outlet files even when their publication date is older than 31 days, so future replacement can retain the original. Added regression coverage for a 70-day-old active outlet and its replacement hold.
+- Product README is user-facing; technical operations moved to separate documentation. Real reference screenshots are still required for visual acceptance.

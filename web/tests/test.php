@@ -375,6 +375,10 @@ $core->publish();
 $archive = $core->archives();
 check(count($archive) === 4 && $archive[0]['kind'] === 'proizvodi',
     'webshop plus branch-specific archived CSV formats');
+$archiveHtml = $core->publicArchiveHtml();
+check(str_contains($archiveHtml, 'Arhiva javnih cjenika') &&
+    str_contains($archiveHtml, Core::esc($archive[0]['url'])) &&
+    str_contains($archiveHtml, 'CSV'), 'Public archive page links published files');
 $branchArchive = array_values(array_filter($archive, static fn($entry) =>
     $entry['kind'] === 'proizvodi' && $entry['outlet'] === 'RI-01'));
 check(count($branchArchive) === 1 &&
