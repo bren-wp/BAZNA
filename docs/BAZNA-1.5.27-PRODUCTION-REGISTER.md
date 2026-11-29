@@ -36,3 +36,7 @@ Permanent conditions: no Dependabot version update configuration; no invented ca
 - CI run 46319263025 produced real browser fixture captures of 17 Web/Joomla screens at 13 viewport widths. Artifact 15333427004. These do not establish native Joomla installation acceptance, actual merchant data, or pixel parity.
 - Existing release 1.5.26 has 17 files. Candidate 1.5.27 requires matching same-commit checks and packages. Store acceptance is separate; unsigned AAB, Shopify custom-store adapter, and unverified CMS native integrations must not be advertised as approved.
 - Primary law: NN 132/2026 nos. 1583 and 1584. Article 7 of 1583 also requires base prices in print and TV advertising when retail prices are shown; the app's public-price outputs do not certify external advertisements. Article 6(4) of 1584 permits shared-location naming only when all locations use identical lists. Legal review and real merchant evidence remain mandatory.
+
+## Follow-up acceptance
+- Restored the exact bold version token required by the source audit, without relaxing the check.
+- Strict PHP publication with separate outlets now freezes main-place type/address/code, and treats changes to those values as a new generation. Regression checks cover unchanged generations and immutable previous filenames/payloads. Previously published legacy snapshots without frozen metadata retain their previous fallback; no retroactive archive rewrite. Actual live upgrades and native marketplace acceptance remain open.
