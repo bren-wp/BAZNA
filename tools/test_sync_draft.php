@@ -104,6 +104,7 @@ class SyncDb {
 }
 $GLOBALS['wpdb'] = new SyncDb();
 function is_ssl() { return $GLOBALS['sync_ssl']; }
+function home_url($path) { return 'https://primjer.hr' . $path; }
 function wp_json_encode( $data, $options = 0 ) { return json_encode( $data, $options ); }
 function rest_ensure_response( $data ) { return new SyncResponse( $data ); }
 function register_rest_route( $ns, $route, $args ) { $GLOBALS['sync_routes'][$ns . $route] = $args; }
@@ -308,3 +309,21 @@ $GLOBALS['sync_woo'] = false;
 $GLOBALS['sync_rows'] = [['id'=>'7','naziv'=>'Manual','cijena_redovna'=>'10,00']];
 sync_check($sync::read_legal_review(new SyncRequest([], $route))->data['sequence'] === 0, 'Woo and standalone IDs cannot share history');
 echo "PASS: native Woo legal review, source isolation and stale evidence\n";
+
+$private = openssl_pkey_new(['private_key_type'=>OPENSSL_KEYTYPE_RSA,'private_key_bits'=>2048]);
+sync_check($private !== false, 'Generate test-only witness key');
+$public = openssl_pkey_get_details($private)['key'];
+$subject = ['site'=>'https://primjer.hr/','source'=>'standalone','id'=>'1','obligation'=>'display'];
+$checkpoint = array_merge(['schema'=>1], $subject, ['sequence'=>1,'head'=>$original['events'][0]['hash']]);
+$payload = json_encode($checkpoint);
+sync_check(openssl_sign($payload,$signature,$private,OPENSSL_ALGO_SHA256), 'Sign independent fixture');
+$envelope = ['payload'=>base64_encode($payload),'signature'=>base64_encode($signature)];
+sync_check($sync::verify_signed_checkpoint($envelope,$public,$subject,$original)['sequence'] === 1,
+    'Accept signed trusted prefix with later valid append');
+$empty = ['events'=>[], 'head'=>str_repeat('0',64)];
+sync_check($sync::verify_signed_checkpoint($envelope,$public,$subject,$empty) instanceof WP_Error, 'Reject rolled back register');
+sync_check($sync::verify_signed_checkpoint($envelope,$public,array_replace($subject,['source'=>'woocommerce']),$original) instanceof WP_Error, 'Reject cross-source replay');
+sync_check($sync::verify_signed_checkpoint($envelope,$public,array_replace($subject,['site'=>'https://other.example/']),$original) instanceof WP_Error, 'Reject cross-site replay');
+$envelope['payload'] = base64_encode(str_replace('display','publication',$payload));
+sync_check($sync::verify_signed_checkpoint($envelope,$public,$subject,$original) instanceof WP_Error, 'Reject modified signed checkpoint');
+echo "PASS: independently signed checkpoint, rollback and identity verification\n";

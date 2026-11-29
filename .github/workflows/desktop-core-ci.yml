@@ -8,10 +8,6 @@ on:
       - '.github/workflows/desktop-core-ci.yml'
   push:
     branches: [main]
-    paths:
-      - 'desktop/Sidrena.Core/**'
-      - 'desktop/Sidrena.Tests/**'
-      - '.github/workflows/desktop-core-ci.yml'
 
 permissions:
   contents: read

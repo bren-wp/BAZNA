@@ -277,6 +277,55 @@ final class Brendigo_Sidrena_Cijena_Sync_Draft {
      * Atomic CAS protects the history against competing BAZNA writers.
      * No price or publication change is performed by either endpoint.
      */
+
+    /** Verify an independently signed, installation- and subject-bound prefix. */
+    public static function verify_signed_checkpoint( $envelope, $public_key, $subject, $register ) {
+        $error = new WP_Error( 'bazna_legal_anchor', 'Neovisna kontrolna vrijednost nije potvrđena.', array( 'status' => 503 ) );
+        if ( ! function_exists( 'openssl_verify' ) || ! is_array( $envelope ) ||
+            ! is_string( $envelope['payload'] ?? null ) || strlen( $envelope['payload'] ) > 4096 ||
+            ! is_string( $envelope['signature'] ?? null ) || strlen( $envelope['signature'] ) > 2048 ||
+            ! is_string( $public_key ) || strlen( $public_key ) > 8192 ) return $error;
+        $payload = base64_decode( $envelope['payload'], true );
+        $signature = base64_decode( $envelope['signature'], true );
+        if ( false === $payload || false === $signature ||
+            1 !== openssl_verify( $payload, $signature, $public_key, OPENSSL_ALGO_SHA256 ) ) return $error;
+        $checkpoint = json_decode( $payload, true );
+        if ( ! is_array( $checkpoint ) || ( $checkpoint['schema'] ?? null ) !== 1 ) return $error;
+        foreach ( array( 'site', 'source', 'id', 'obligation' ) as $field ) {
+            if ( ! isset( $subject[$field] ) || ( $checkpoint[$field] ?? null ) !== $subject[$field] ) return $error;
+        }
+        $sequence = $checkpoint['sequence'] ?? null;
+        $head = $checkpoint['head'] ?? null;
+        if ( ! is_int( $sequence ) || $sequence < 0 || ! is_string( $head ) ||
+            ! preg_match( '/^[a-f0-9]{64}$/D', $head ) || $sequence > count( $register['events'] ) ) return $error;
+        $actual = 0 === $sequence ? str_repeat( '0', 64 ) : ( $register['events'][$sequence - 1]['hash'] ?? '' );
+        if ( ! hash_equals( $head, $actual ) ) return $error;
+        return array( 'status' => 'verified_prefix', 'sequence' => $sequence );
+    }
+
+    /** Opt-in external, read-only witness. No signing key in WordPress. */
+    private static function legal_anchor( $subject, $register ) {
+        if ( ! defined( 'BAZNA_LEGAL_ANCHOR_DIR' ) && ! defined( 'BAZNA_LEGAL_ANCHOR_PUBLIC_KEY' ) ) {
+            return array( 'status' => 'not_configured', 'sequence' => null );
+        }
+        $error = new WP_Error( 'bazna_legal_anchor', 'Neovisna kontrolna vrijednost nije dostupna ili nije potvrđena.', array( 'status' => 503 ) );
+        if ( ! defined( 'BAZNA_LEGAL_ANCHOR_DIR' ) || ! defined( 'BAZNA_LEGAL_ANCHOR_PUBLIC_KEY' ) ||
+            ! is_string( BAZNA_LEGAL_ANCHOR_DIR ) || ! is_string( BAZNA_LEGAL_ANCHOR_PUBLIC_KEY ) ) return $error;
+        $dir = realpath( BAZNA_LEGAL_ANCHOR_DIR );
+        if ( false === $dir || ! is_dir( $dir ) || is_writable( $dir ) ) return $error;
+        foreach ( array( ABSPATH, defined( 'WP_CONTENT_DIR' ) ? WP_CONTENT_DIR : ABSPATH, $_SERVER['DOCUMENT_ROOT'] ?? '' ) as $root ) {
+            if ( ! is_string( $root ) || '' === $root ) continue;
+            $real = realpath( $root );
+            if ( false !== $real && ( $dir === $real || strpos( $dir, rtrim( $real, DIRECTORY_SEPARATOR ) . DIRECTORY_SEPARATOR ) === 0 ) ) return $error;
+        }
+        $name = hash( 'sha256', implode( "\0", array( $subject['site'], $subject['source'], $subject['id'], $subject['obligation'] ) ) ) . '.json';
+        $file = $dir . DIRECTORY_SEPARATOR . $name;
+        if ( is_link( $file ) || ! is_file( $file ) || ! is_readable( $file ) || is_writable( $file ) ) return $error;
+        $bytes = file_get_contents( $file, false, null, 0, 8193 );
+        if ( ! is_string( $bytes ) || strlen( $bytes ) > 8192 ) return $error;
+        return self::verify_signed_checkpoint( json_decode( $bytes, true ), BAZNA_LEGAL_ANCHOR_PUBLIC_KEY, $subject, $register );
+    }
+
     private static function legal_review_state( $request, $woo = false ) {
         $permission = $woo ? self::authorize_woo( $request ) : self::authorize( $request );
         if ( true !== $permission ) return $permission;
@@ -344,8 +393,13 @@ final class Brendigo_Sidrena_Cijena_Sync_Draft {
             $head = $hash;
         }
         if ( ( $register['head'] ?? null ) !== $head ) return new WP_Error( 'bazna_legal_corrupt', 'Neispravna kontrolna vrijednost.', array( 'status' => 503 ) );
+        $subject = array( 'site' => home_url( '/' ), 'source' => $woo ? 'woocommerce' : 'standalone',
+            'id' => $id, 'obligation' => $obligation );
+        $anchor = self::legal_anchor( $subject, $register );
+        if ( is_wp_error( $anchor ) ) return $anchor;
         return array( 'id' => $id, 'obligation' => $obligation, 'row_revision' => $row_revision,
-            'key' => $key, 'stored' => $stored, 'register' => $register, 'woo' => $woo );
+            'key' => $key, 'stored' => $stored, 'register' => $register, 'woo' => $woo,
+            'subject' => $subject, 'anchor' => $anchor );
     }
 
     private static function legal_review_response( $state ) {
@@ -358,6 +412,9 @@ final class Brendigo_Sidrena_Cijena_Sync_Draft {
             'source' => $state['woo'] ? 'woocommerce' : 'standalone',
             'row_revision' => $state['row_revision'], 'register_head' => $register['head'],
             'sequence' => count( $register['events'] ), 'status' => $status,
+            'anchor' => $state['anchor'],
+            'checkpoint' => array_merge( array( 'schema' => 1 ), $state['subject'], array(
+                'sequence' => count( $register['events'] ), 'head' => $register['head'] ) ),
             'events' => array_slice( $register['events'], -20 ),
             'may_omit_from_feed' => false, 'legal_compliance_certified' => false,
         ) );
