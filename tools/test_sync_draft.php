@@ -33,10 +33,11 @@ class SyncResponse {
 }
 class SyncRequest {
     private $body;
-    public function __construct( $data ) { $this->body = json_encode( $data ); }
+    private $route;
+    public function __construct( $data, $route = array() ) { $this->body = json_encode( $data ); $this->route = $route; }
     public function get_header( $key ) { return strlen( $this->body ); }
     public function get_body() { return $this->body; }
-    public function get_param( $name ) { return json_decode( $this->body, true )[$name] ?? null; }
+    public function get_param( $name ) { return $this->route[$name] ?? json_decode( $this->body, true )[$name] ?? null; }
 }
 class Brendigo_Sidrena_Cijena_Plugin {
     public static function current_user_can_manage() { return $GLOBALS['sync_manager']; }
@@ -77,6 +78,11 @@ class SyncDb {
     public function prepare( $sql, ...$args ) { return json_encode( $args ); }
     public function query( $encoded ) {
         $args = json_decode( $encoded, true );
+        if ( is_array( $args ) && strpos( $args[0], 'bazna_woo_intent_v1_' ) === 0 ) {
+            if ( isset( $GLOBALS['woo_intents'][$args[0]] ) ) return 0;
+            $GLOBALS['woo_intents'][$args[0]] = unserialize( $args[1], ['allowed_classes' => false] );
+            return 1;
+        }
         if ( is_array( $args ) && $args[0] === Brendigo_Sidrena_Cijena_Sync_Draft::LOCK_KEY &&
             $args[1] === $GLOBALS['sync_lock'] ) {
             $GLOBALS['sync_lock'] = '';
@@ -92,10 +98,10 @@ function rest_ensure_response( $data ) { return new SyncResponse( $data ); }
 function register_rest_route( $ns, $route, $args ) { $GLOBALS['sync_routes'][$ns . $route] = $args; }
 function wp_cache_delete( $key, $group ) {}
 function get_option( $key, $fallback = '' ) {
-    return Brendigo_Sidrena_Cijena_Sync_Draft::LOCK_KEY === $key ? $GLOBALS['sync_lock'] : $fallback;
+    return Brendigo_Sidrena_Cijena_Sync_Draft::LOCK_KEY === $key ? $GLOBALS['sync_lock'] : ($GLOBALS['woo_intents'][$key] ?? $fallback);
 }
 function add_option( $key, $value, $deprecated = '', $autoload = false ) {
-    if ( $GLOBALS['sync_lock'] !== '' ) { return false; }
+     if ( $GLOBALS['sync_lock'] !== '' ) { return false; }
     $GLOBALS['sync_lock'] = $value;
     return true;
 }
@@ -118,6 +124,9 @@ function wc_get_product( $id ) { return $id === 7 ? new WC_Product() : false; }
 function current_user_can( $cap, $id ) { return $cap === 'edit_post' && $id === 7; }
 function get_woocommerce_currency() { return 'EUR'; }
 function wc_prices_include_tax() { return true; }
+function get_current_user_id() { return 11; }
+function maybe_serialize( $value ) { return serialize( $value ); }
+function is_wp_error( $value ) { return $value instanceof WP_Error; }
 require_once __DIR__ . '/../wordpress/brendigo-sidrena-cijena/includes/class-sync-draft.php';
 
 $sync = 'Brendigo_Sidrena_Cijena_Sync_Draft';
@@ -190,4 +199,26 @@ $GLOBALS['woo_parent'] = 0;
 $GLOBALS['woo_type'] = 'variable';
 sync_check( $sync::read_woo_source( new SyncRequest( ['id' => 7] ) ) instanceof WP_Error, 'Variable group is not an editable price' );
 sync_check( $sync::read_woo_source( new SyncRequest( ['id' => 8] ) ) instanceof WP_Error, 'Unauthorized product rejected' );
-echo "PASS: BAZNA authenticated sync, revision conflicts, lock, evidence and read-only Woo source\n";
+$GLOBALS['woo_type'] = 'simple';
+$GLOBALS['woo_price'] = '12.00';
+$source = $sync::read_woo_source(new SyncRequest(['id' => 7]))->data;
+$route = ['id' => '7', 'intent' => str_repeat('a', 32)];
+$proposal = ['expected_revision' => $source['revision'], 'regular_price' => '14.50'];
+$staged = $sync::stage_woo_intent(new SyncRequest($proposal, $route));
+sync_check($staged instanceof SyncResponse && $staged->data['status'] === 'staged' &&
+    $staged->data['applied'] === false && $GLOBALS['woo_price'] === '12.00', 'Stage never applies a live price');
+$retry = $sync::stage_woo_intent(new SyncRequest($proposal, $route));
+sync_check($retry->data['intent'] === $staged->data['intent'], 'Lost response retry recovers exact intent');
+sync_check($sync::stage_woo_intent(new SyncRequest(array_replace($proposal, ['regular_price' => '19.99']), $route)) instanceof WP_Error, 'Cannot reuse intent ID for different change');
+$GLOBALS['woo_price'] = '13.00';
+$review = $sync::read_woo_intent(new SyncRequest([], $route));
+sync_check($review->data['status'] === 'source_changed' && $review->data['applied'] === false, 'External source change detected without rollback or overwrite');
+sync_check($sync::stage_woo_intent(new SyncRequest($proposal, array_replace($route, ['intent' => str_repeat('b', 32)]))) instanceof WP_Error, 'Stale proposal rejected');
+$storedKey = 'bazna_woo_intent_v1_7_' . $route['intent'];
+$storedIntent = $GLOBALS['woo_intents'][$storedKey];
+$GLOBALS['woo_intents'][$storedKey]['regular_price'] = '99.99';
+sync_check($sync::read_woo_intent(new SyncRequest([], $route)) instanceof WP_Error, 'Tampered proposal rejected');
+$GLOBALS['woo_intents'][$storedKey] = $storedIntent;
+$GLOBALS['sync_manager'] = false;
+sync_check($sync::read_woo_intent(new SyncRequest([], $route)) instanceof WP_Error, 'Intent recovery requires permissions');
+echo "PASS: BAZNA private sync, source revisions, immutable Woo intent and recovery\n";
