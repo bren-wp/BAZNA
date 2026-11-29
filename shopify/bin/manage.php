@@ -46,7 +46,7 @@ try {
         $count = bazna_shopify_sync($core, $shop, $token);
         echo "BAZNA imported $count Shopify variants as UNVERIFIED draft.\n";
     } elseif ($command === 'publish') {
-        $published = $core->publish();
+        $published = $core->publish(true, true);
         echo 'BAZNA published ' . $published['published_at'] . "\n";
     } else {
         throw new InvalidArgumentException('Nepoznata radnja.');
