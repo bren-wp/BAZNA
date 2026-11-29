@@ -114,7 +114,7 @@ require("BAZNA-Desktop-release-info.json" in release_ci,
 require("assert all(not path.name.startswith" in release_ci,
         "Release must reject legacy display filenames after packaging")
 for workflow in ("official-plugin-ci.yml", "repository-audit.yml",
-                 "multiplatform-ci.yml"):
+                 "multiplatform-ci.yml", "desktop-core-ci.yml"):
     require(workflow in release_ci,
             f"Release does not await successful same-commit {workflow}")
 require(main_push_is_unconditional(wp_ci),
@@ -140,3 +140,5 @@ if errors:
 
 print("PASS: BAZNA release 17-asset handoff, actual Android/Windows/adapter producers,"
       " legal versions, WordPress metadata, SHA-256 and same-commit CI gates")
+
+assert main_push_is_unconditional(read(".github/workflows/desktop-core-ci.yml")), "Core regression must run on every main push"

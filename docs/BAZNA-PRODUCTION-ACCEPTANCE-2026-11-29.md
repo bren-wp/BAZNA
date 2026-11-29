@@ -118,3 +118,21 @@ Existing public routes, storage schemas and package identity are intentionally p
 - Not a live price apply or transactional Woo rollback engine. Intent retention, native UI/client integration, authorization on actual Woo installations, independent authenticated backups of intents and atomic live-price writes remain open. No new release or version bump yet.
 
 - Hardening: use SQL insert-only semantics rather than WordPress add_option upsert, invalidate caches, and checksum the entire intent. Corruption test covers changed proposed price. Checksums are not an independent anti-rollback anchor. Real database concurrency and WordPress Plugin Check acceptance still required.
+
+## WordPress persistent legal review
+- Adds authenticated HTTPS standalone WordPress legal-review GET/POST, separate row/obligation journals with SHA-256 chain, exact row revision, operator and time, bounded typed facts, insert-only first write and byte-exact SQL CAS append. Private no-store response, recent 20 events, 500-event limit per obligation/row; no catalog or feed write, no automatic exemption. Regression fixtures exercise stale appends, separate obligations and damaged evidence.
+- Excludes Woo stores until native product identity/evidence integration; no native UI or independent automated witness, complete backup, or real DB concurrency acceptance yet. WooCommerce live apply remains gated: native price persistence and external writers cannot be treated as atomically coordinated without testing. PR #250 merged; target next release 1.5.27.
+
+## Native WordPress regulatory management
+- Adds standalone WordPress admin tab for legal reviews, paginated row selection, separate display/publication navigation, tri-state facts, documentary input and escaped recent history. Nonce-protected admin-post handler checks HTTPS and capability and calls existing revision-checked REST logic; post/redirect/get avoids ordinary browser resubmission. Fixture tests cover form conversion and malformed input. Woo mode deliberately does not show the tab yet. Real WordPress UI acceptance, automated independent witness, live Woo apply and release 1.5.27 remain open.
+
+## WooCommerce regulatory integration
+- Separate native Woo legal-review API and private register namespace; reuses standalone CAS engine while binding review to stored product/variation price, tax, promotion schedule and documentary metadata. Product and parent edit permissions required. URL route identity is authoritative for Woo source/intent/review to prevent body/query parameter shadowing. Native admin link from Woo product rows and legal-review tab use the same validated form; explicit source mode prevents applying a form after switching modes. Tests include source isolation, evidence change, unauthorized URL override and parent permissions.
+- Advisory only; does not change Woo product prices or automatically omit an item. Real Woo installation, dynamic tax/pricing and outlet-specific reviews, automatic independent witness, live transaction apply and release 1.5.27 remain open.
+
+## Signed independent regulatory prefix and release gate
+- Standalone and Woo reviews expose private checkpoint identity and automatically verify an independently RSA/SHA-256 signed prefix on each read and append when both optional constants are configured. Site/source/id/obligation binding, invalid configured anchor blocks private review. External directory and files must not be writable by PHP and must be outside WordPress/document roots. No signing key stored in the application. Later events beyond trusted prefix remain unwitnessed; provision, monotonic retention and scheduling remain operator responsibilities. This is not a deployed automated witness service.
+- Release now awaits matching desktop-core regression; core tests run unconditionally on main. Native Woo live atomic apply, real store acceptance, and release 1.5.27 remain open.
+
+## BAZNA 1.5.27 candidate preparation
+- Prepare 1.5.27 Android/WordPress, Android versionCode 30, Windows 0.10.13 and shared PHP adapters 1.1.8. Existing application identifiers, storage schemas and previous release assets unchanged. Release automation retains all 17 assets and candidate labeling, now requiring matching core regression. Final CI, signed AAB, live native Commerce acceptance and stable promotion not yet confirmed.
