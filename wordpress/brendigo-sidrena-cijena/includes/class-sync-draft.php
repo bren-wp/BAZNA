@@ -121,6 +121,14 @@ final class Brendigo_Sidrena_Cijena_Sync_Draft {
                 $record['before'], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES ) ) ) ) {
             return new WP_Error( 'bazna_woo_intent_corrupt', 'Integritet spremljenog nacrta nije potvrđen.', array( 'status' => 503 ) );
         }
+        $unsigned = $record;
+        $checksum = $unsigned['checksum'] ?? '';
+        unset( $unsigned['checksum'] );
+        if ( ! is_string( $checksum ) || ! hash_equals( $checksum,
+            hash( 'sha256', wp_json_encode( $unsigned, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES ) ) ) ||
+            ( $record['product_id'] ?? null ) !== $source['source']['id'] ) {
+            return new WP_Error( 'bazna_woo_intent_corrupt', 'Integritet spremljenog nacrta nije potvrđen.', array( 'status' => 503 ) );
+        }
         return self::no_store( array(
             'schema' => 1,
             'mode' => 'woo_price_intent',
@@ -189,13 +197,22 @@ final class Brendigo_Sidrena_Cijena_Sync_Draft {
                 'regular_price' => $input['regular_price'],
                 'before' => $source,
             );
-            if ( add_option( $key, $record, '', false ) ) {
-                return self::woo_intent_response( $record, $snapshot );
-            }
-            // Unique option name prevents overwriting a concurrent request.
-            // Invalidate negative-cache entries before recovering the winner.
+            $record['checksum'] = hash( 'sha256', wp_json_encode( $record, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES ) );
+            // add_option can use an upsert internally. A plain INSERT IGNORE
+            // against the unique option_name index cannot replace a winner.
+            global $wpdb;
+            // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Atomic insert-only journal; invalidate caches below.
+            $inserted = $wpdb->query( $wpdb->prepare(
+                "INSERT IGNORE INTO {$wpdb->options} (option_name, option_value, autoload) VALUES (%s, %s, %s)",
+                $key, maybe_serialize( $record ), 'no'
+            ) );
             wp_cache_delete( $key, 'options' );
             wp_cache_delete( 'notoptions', 'options' );
+            wp_cache_delete( 'alloptions', 'options' );
+            if ( 1 === $inserted ) {
+                return self::woo_intent_response( $record, $snapshot );
+            }
+            // Recover only the actual persisted winner, never assume success.
             $existing = get_option( $key, null );
         }
         if ( ! is_array( $existing ) ||
