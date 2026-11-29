@@ -1,0 +1,22 @@
+# BAZNA production acceptance — 2026-11-29
+
+Baseline: a591049db6b5a087c1ead070d485fb2395c11333. Applicable regulations: [NN 132/2026-1583](https://narodne-novine.nn.hr/clanci/sluzbeni/2026_11_132_1583.html) and [1584](https://narodne-novine.nn.hr/clanci/sluzbeni/2026_11_132_1584.html), effective 17 November 2026.
+
+## Fixed in this change
+- Drupal's compatibility archive discovery advertised a CSV URL without a matching route. Add a read-only controller and route with the same outlet validation as PHP Core.
+- PHP Web, Joomla, Drupal and Shopify fetched the statutory filename and file contents independently; a concurrent publish could mix generations. Render both from one published snapshot before emitting HTTP headers.
+- Add contract regression checks and package routing assertions. These are not a live CMS installation or concurrency stress test.
+
+## Remaining release-blocking acceptance
+- WordPress/WooCommerce: live installs/upgrades, variants, classic and Blocks display, HPOS compatibility, scheduled publication, cache and original archive bytes.
+- Joomla: real supported Joomla installation and ACL/CSRF, lifecycle, native shop integration and HTTP routes.
+- Drupal: real Drupal 10/11 installs, anonymous access and routes, cache invalidation, roles and Drupal Commerce integration.
+- Shopify: full OAuth install/uninstall, per-store credentials, real app-proxy/theme extension, webhooks, sync conflicts; no inference from compareAtPrice.
+- PHP Core: transactional publication/recovery, frozen statutory export bytes and main-store configuration per generation, archive availability from replacement, retry/idempotency and concurrent change tests. A single-snapshot HTTP response is not a full transaction journal.
+- Android: real live endpoints from every platform, stale/offline states, malformed feeds, lifecycle, accessibility, package migration and signed Play distribution. Preserve read-only role unless a separate authenticated editor is explicitly designed.
+- Windows: preserve SQLite data and historical evidence, verify backup/restore and sync acknowledgement against real published data.
+- Legal: category/reference-day/first-offer/discount method, documented exemptions, price/unit/retail and promotion distinction, UTF-8 CSV/XML field order, fixed URL, outlet identity, Zagreb 11:00 deadline, publicly available original archive for 15 days after replacement, automated retrieval. Verify against actual merchant records and live hosting.
+- CI: real CMS install/upgrade acceptance and Android integration; all required checks on final HEAD; never disable a failing check to release.
+- Distribution: build and checksum all platform packages, verify existing user migration, use correct WordPress.org slug, Android application ID and signing credentials. No legal certification or stable production release until evidence is collected.
+
+Existing public routes, storage schemas and package identity are intentionally preserved. Real merchant historical data and production credentials are not available in this audit.

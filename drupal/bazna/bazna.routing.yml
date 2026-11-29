@@ -37,6 +37,15 @@ bazna.official_feeds:
     kind: 'proizvodi|usluge'
     format: 'csv|xml'
   methods: [GET]
+bazna.compatibility_archive:
+  path: '/bazna/v1/arhiva/{id}/{kind}/csv'
+  defaults:
+    _controller: '\Drupal\bazna\Controller\BaznaController::compatibilityArchive'
+  requirements:
+    _permission: 'access content'
+    id: '[0-9]{14}-[a-f0-9]{12}'
+    kind: 'proizvodi|usluge'
+  methods: [GET]
 bazna.official_archive:
   path: '/bazna/v1/arhiva/{id}/sluzbeni/{kind}/{format}'
   defaults:

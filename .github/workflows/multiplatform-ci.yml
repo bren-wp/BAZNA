@@ -110,6 +110,9 @@ jobs:
           test -s /tmp/bazna-drupal/bazna/vendor/Core.php
           find /tmp/bazna-drupal -name '*.php' -print0 | xargs -0 -n 1 php -l
           grep -q 'bazna.official_feeds:' /tmp/bazna-drupal/bazna/bazna.routing.yml
+          grep -Fq "path: '/bazna/v1/arhiva/{id}/{kind}/csv'" /tmp/bazna-drupal/bazna/bazna.routing.yml
+          grep -Fq 'BaznaController::compatibilityArchive' /tmp/bazna-drupal/bazna/bazna.routing.yml
+          grep -Fq 'function compatibilityArchive(' /tmp/bazna-drupal/bazna/src/Controller/BaznaController.php
           grep -q "'administer site configuration'" /tmp/bazna-drupal/bazna/bazna.routing.yml
           if grep -R 'BAZNA_TRADER_OIB=' /tmp/bazna-drupal/bazna/src; then
             echo "ERROR: Credential-like identity was hardcoded"

@@ -745,6 +745,23 @@ final class Core
         return $rows;
     }
 
+    /**
+     * Build the HTTP filename and payload from one atomic published snapshot.
+     * A concurrent publication must never pair an old filename with new prices.
+     */
+    public function officialPublication(string $kind, string $format, string $outlet = ''): array
+    {
+        $snapshot = $this->read('published.json');
+        if (!isset($snapshot['published_at'])) {
+            throw new RuntimeException('Službeni cjenik nije objavljen.');
+        }
+        $name = $this->officialFilename($kind, $format, $outlet, $snapshot);
+        $body = $format === 'csv'
+            ? $this->officialCsv($kind, $outlet, $snapshot)
+            : $this->officialXml($kind, $outlet, $snapshot);
+        return ['filename' => $name, 'body' => $body, 'format' => $format];
+    }
+
     /** Stable URL; Content-Disposition name includes identity, outlet, type and local timestamp. */
     public function officialFilename(string $kind, string $format, string $outlet = '', ?array $snapshot = null): string
     {

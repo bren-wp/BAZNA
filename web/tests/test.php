@@ -227,6 +227,22 @@ putenv('BAZNA_MAIN_STORE_ADDRESS=Rijeka');
 putenv('BAZNA_MAIN_STORE_CODE=001');
 check(str_contains($core->officialFilename('proizvodi', 'csv'), 'webshop_rijeka_001_ROBA_'),
     'Different-outlet file includes actual main store type/address/code');
+foreach (['csv', 'xml'] as $format) {
+    $publication = $core->officialPublication('proizvodi', $format);
+    check($publication['filename'] === $core->officialFilename('proizvodi', $format),
+        'Official HTTP filename matches the published snapshot');
+    check($publication['format'] === $format &&
+        $publication['body'] === ($format === 'csv'
+            ? $core->officialCsv('proizvodi') : $core->officialXml('proizvodi')),
+        'Official HTTP payload matches the published snapshot');
+}
+$rejected = false;
+try {
+    $core->officialPublication('proizvodi', 'json');
+} catch (InvalidArgumentException $ignored) {
+    $rejected = true;
+}
+check($rejected, 'Unsupported official publication format rejected');
 putenv('BAZNA_MAIN_STORE_TYPE');
 putenv('BAZNA_MAIN_STORE_ADDRESS');
 putenv('BAZNA_MAIN_STORE_CODE');

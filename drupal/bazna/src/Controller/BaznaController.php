@@ -80,11 +80,15 @@ final class BaznaController extends ControllerBase {
   public function officialFeed(string $kind, string $format, Request $request): Response {
     return $this->safe(function(Core $c) use ($kind, $format, $request): Response {
       $outlet = (string) $request->query->get('oznaka', '');
-      $name = $c->officialFilename($kind, $format, $outlet);
+      $publication = $c->officialPublication($kind, $format, $outlet);
       return $this->result($format === 'csv' ? 'text/csv; charset=utf-8' : 'application/xml; charset=utf-8',
-        $format === 'csv' ? $c->officialCsv($kind, $outlet) : $c->officialXml($kind, $outlet),
-        200, ['Content-Disposition' => 'inline; filename="' . $name . '"']);
+        $publication['body'], 200, ['Content-Disposition' => 'inline; filename="' . $publication['filename'] . '"']);
     });
+  }
+
+  public function compatibilityArchive(string $id, string $kind, Request $request): Response {
+    return $this->safe(fn(Core $core) => $this->result('text/csv; charset=utf-8',
+      $core->archiveCsv($id, $kind, (string) $request->query->get('oznaka', ''))));
   }
 
   public function officialArchive(string $id, string $kind, string $format, Request $request): Response {

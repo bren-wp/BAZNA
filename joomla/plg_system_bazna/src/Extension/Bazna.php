@@ -68,10 +68,10 @@ final class Bazna extends CMSPlugin implements SubscriberInterface
                 $this->json($core->archives());
             } elseif (preg_match('#^/bazna/v1/sluzbeni/(proizvodi|usluge)/(csv|xml)$#D', $path, $m)) {
                 $outlet = (string) $app->input->getString('oznaka', '');
-                $filename = $core->officialFilename($m[1], $m[2], $outlet);
+                $publication = $core->officialPublication($m[1], $m[2], $outlet);
                 header('Content-Type: ' . ($m[2] === 'csv' ? 'text/csv' : 'application/xml') . '; charset=utf-8');
-                header('Content-Disposition: inline; filename="' . $filename . '"');
-                echo $m[2] === 'csv' ? $core->officialCsv($m[1], $outlet) : $core->officialXml($m[1], $outlet);
+                header('Content-Disposition: inline; filename="' . $publication['filename'] . '"');
+                echo $publication['body'];
                         } elseif (preg_match('#^/bazna/v1/cjenici/(proizvodi|usluge)/(csv|xml)$#D', $path, $m)) {
                 $outlet = (string) $app->input->getString('oznaka', '');
                 header('Content-Type: ' . ($m[2] === 'csv' ? 'text/csv' : 'application/xml') . '; charset=utf-8');
