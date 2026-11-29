@@ -26,6 +26,20 @@ class CatalogDiscoveryTest {
         """.trimIndent()
     )
 
+    @Test fun publicationGenerationIsOptionalButStrictWhenPresent() {
+        val legacy = CatalogDiscovery.parse(payload(), site)
+        assertEquals(null, legacy.publicationRevision)
+        val a = CatalogDiscovery.parse(payload().put("publication_revision", "a".repeat(64)), site)
+        val b = CatalogDiscovery.parse(payload().put("publication_revision", "b".repeat(64)), site)
+        assertEquals(true, samePublicationGeneration(a, a))
+        assertEquals(false, samePublicationGeneration(a, b))
+        assertEquals(false, samePublicationGeneration(a, legacy))
+        assertEquals(true, samePublicationGeneration(legacy, a))
+        assertThrows(IllegalArgumentException::class.java) {
+            CatalogDiscovery.parse(payload().put("publication_revision", "invalid"), site)
+        }
+    }
+
     @Test fun validWordPressDiscoveryUsesPublicSameOrigin() {
         val index = CatalogDiscovery.parse(payload(), site)
         assertEquals("RI-01", index.outlets.single().code)

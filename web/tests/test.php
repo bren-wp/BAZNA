@@ -272,6 +272,11 @@ try {
 } catch (InvalidArgumentException $ignored) {}
 
 $index = $core->discovery('joomla');
+check(is_string($index['publication_revision']) &&
+    preg_match('/^[a-f0-9]{64}$/D', $index['publication_revision']) === 1,
+    'Public generation token is available without disclosing draft evidence');
+check($index['publication_revision'] === $core->discovery('drupal')['publication_revision'],
+    'All adapters expose the same published generation');
 // This is a source-level contract check; no WP bootstrap, database or live
 // website is needed. It must fail whenever one platform drifts legally.
 if (!defined('ABSPATH')) define('ABSPATH', '/offline-contract-test/');

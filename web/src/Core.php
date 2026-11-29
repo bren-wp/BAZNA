@@ -1040,7 +1040,7 @@ final class Core
             $ready = isset($published['published_at']) && $this->officialIdentity() !== '' &&
                 $this->officialMissing($kind, '', $published) === [];
             if ($ready) {
-                try { $this->officialFilename($kind, 'csv'); }
+                try { $this->officialFilename($kind, 'csv', '', $published); }
                 catch (\Throwable $error) { $ready = false; }
             }
             $officialFeeds[$kind] = [
@@ -1072,7 +1072,7 @@ final class Core
                 $ready = isset($published['published_at']) && $this->officialIdentity() !== '' &&
                     $this->officialMissing($kind, $outlet['code'], $published) === [];
                 if ($ready) {
-                    try { $this->officialFilename($kind, 'csv', $outlet['code']); }
+                    try { $this->officialFilename($kind, 'csv', $outlet['code'], $published); }
                     catch (\Throwable $error) { $ready = false; }
                 }
                 $o['official_feeds'][$kind] = [
@@ -1097,6 +1097,11 @@ final class Core
             ],
             'legal' => $this->legal(),
             'published_at' => $published['published_at'] ?? null,
+            // A monotonic sequence distinguishes replacements within one second.
+            // No private draft or evidence is included in this public token.
+            'publication_revision' => isset($published['published_at'])
+                ? hash('sha256', $published['published_at'] . ':' . (string) ($published['publication_sequence'] ?? 0))
+                : null,
             'cjenik' => $base . '/bazna/cjenik',
             'archive' => $base . '/bazna/arhiva',
             'type_archive' => $base . '/bazna/v1/arhiva',

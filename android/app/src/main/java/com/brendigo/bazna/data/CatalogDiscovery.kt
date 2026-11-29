@@ -144,6 +144,14 @@ object CatalogDiscovery {
             (certified is Boolean && !certified)
         ) { "Status pravne usklađenosti nije pouzdan." }
 
+        val publicationRevision = when (val value = json.opt("publication_revision")) {
+            null, JSONObject.NULL -> null
+            is String -> value.also {
+                require(Regex("[a-f0-9]{64}").matches(it)) { "Nevaljana verzija javne objave." }
+            }
+            else -> throw IllegalArgumentException("Nevaljana verzija javne objave.")
+        }
+
         return CatalogIndex(
             publishedAt = json.optString("published_at").ifBlank { null },
             publicPage = publicPage("cjenik"),
@@ -159,6 +167,7 @@ object CatalogDiscovery {
             allOutletsCsvReady = allOutletsReady,
             platform = platform,
             onRequestUrl = onRequestUrl,
+            publicationRevision = publicationRevision,
         )
     }
 }

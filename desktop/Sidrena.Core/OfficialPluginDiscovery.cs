@@ -11,6 +11,7 @@ public sealed record OfficialPluginSnapshot(DateTimeOffset? PublishedAt,Uri Publ
     IReadOnlyList<OfficialFeed> Feeds,int OutletCount)
 {
     public string Platform { get; init; } = "wordpress";
+    public string? PublicationRevision { get; init; }
     public string? PluginVersion { get; init; }
     public OfficialLegalContract? Legal { get; init; }
     public Uri? ArchiveApi { get; init; }
@@ -258,11 +259,22 @@ public static class OfficialPluginDiscovery
         var pluginVersion = root.TryGetProperty("plugin_version",out var v) && v.ValueKind==JsonValueKind.String
             ? v.GetString() : null;
         if(pluginVersion is {Length: >32})throw new InvalidDataException("Verzija BAZNA dodatka nije valjana.");
+        string? publicationRevision=null;
+        if(root.TryGetProperty("publication_revision",out var revisionField) &&
+           revisionField.ValueKind!=JsonValueKind.Null)
+        {
+            if(revisionField.ValueKind!=JsonValueKind.String ||
+               revisionField.GetString() is not {Length:64} revision ||
+               !revision.All(c => (c>='0'&&c<='9')||(c>='a'&&c<='f')))
+                throw new InvalidDataException("Nevaljana verzija javne objave.");
+            publicationRevision=revision;
+        }
         var legal=OfficialLegalContract.ParseOptional(root);
         return new OfficialPluginSnapshot(published,cjenik,archive,list,outlets.Count)
         {
             ArchiveApi=archiveApi,CombinedFeed=combined,Outlets=outlets,
-            Platform=platform!,PluginVersion=pluginVersion,Legal=legal,OfficialFeeds=official
+            Platform=platform!,PluginVersion=pluginVersion,Legal=legal,OfficialFeeds=official,
+            PublicationRevision=publicationRevision
         };
     }
 

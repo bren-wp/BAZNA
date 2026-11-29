@@ -331,6 +331,13 @@ try
     Expect(snapshot.Legal?.ConsumerLawRevision=="NN-59-2026" &&
            snapshot.Legal?.UnitPriceRuleRevision=="NN-105-2026",
         "Published legal source revisions are synchronized with WordPress");
+    var generationPayload=System.Text.Json.Nodes.JsonNode.Parse(restJson)!.AsObject();
+    generationPayload["publication_revision"]=new string('a',64);
+    Expect(OfficialPluginDiscovery.Parse(System.Text.Encoding.UTF8.GetBytes(generationPayload.ToJsonString()),endpoint)
+        .PublicationRevision==new string('a',64),"Public generation token is preserved");
+    generationPayload["publication_revision"]="invalid";
+    MustThrowType<InvalidDataException>(()=>OfficialPluginDiscovery.Parse(
+        System.Text.Encoding.UTF8.GetBytes(generationPayload.ToJsonString()),endpoint));
     var discoveryCandidates=OfficialPluginDiscovery.Endpoints("https://sidrena.example.hr/trgovina");
     Expect(discoveryCandidates.Any(x=>x.AbsolutePath.EndsWith("/bazna/v1/cjenici")) &&
            discoveryCandidates.Any(x=>x.AbsolutePath.EndsWith("/apps/bazna/v1/cjenici")) &&

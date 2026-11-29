@@ -246,6 +246,8 @@ sidrena_contract_assert( true === $json['publication']['csv_ready'], 'Both main 
 sidrena_contract_assert( false === $json['publication']['csv_ready_all_outlets'], 'Unpublished outlet cannot borrow webshop readiness' );
 sidrena_contract_assert( false === $json['publication']['pending_changes'], 'No unverified changes on a clean standalone installation' );
 sidrena_contract_assert( false === $json['publication']['compliance_certified'], 'Published CSV does not certify legally correct prices' );
+sidrena_contract_assert( isset( $json['publication_revision'] ) &&
+    1 === preg_match( '/^[a-f0-9]{64}$/D', $json['publication_revision'] ), 'Public generation token is valid' );
 sidrena_contract_assert( 'https://primjer.hr/wp-json/brendigo-bazna/v1/cjenici/proizvodi/csv' === $json['feeds']['proizvodi']['csv'], 'Existing CSV URL unchanged' );
 sidrena_contract_assert( 'Korzo 12, Rijeka' === $json['outlets'][0]['address'], 'Only the configured public business address is published' );
 sidrena_contract_assert( true === $json['outlets'][0]['feeds']['proizvodi']['available_csv'], 'Outlet product available' );

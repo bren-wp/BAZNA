@@ -25,6 +25,7 @@ data class CatalogIndex(
     val allOutletsCsvReady: Boolean? = null,
     val platform: String = "wordpress",
     val onRequestUrl: String? = null,
+    val publicationRevision: String? = null,
 )
 
 data class PriceItem(

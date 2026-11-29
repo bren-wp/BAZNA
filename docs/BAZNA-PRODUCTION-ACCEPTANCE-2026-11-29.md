@@ -38,3 +38,8 @@ Existing public routes, storage schemas and package identity are intentionally p
 - Shopify import keeps merchant-entered historic values, including unverified values, and local fields. Locally curated products are retained; missing remote variants cause a review-required failure rather than silent deletion. No automatic storefront price write is enabled.
 - Existing trusted local `saveDraft` callers retain their compatibility signature; external paths pass the revision explicitly. New tests reject stale and missing revisions without losing unrelated entries.
 - Authenticated Android/Windows write clients for all CMS adapters, WooCommerce per-product concurrency, reliable publication generations and real platform acceptance remain incomplete.
+
+## Public synchronization generation detector
+- PHP Core publishes a public revision from timestamp and publication sequence; WP exposes a public timestamp/outlet official sequence change detector.
+- Android checks the discovery generation again after loading feeds and rejects a detected mixed generation; legacy API v1 without a token is still supported. Windows validates and carries the optional token.
+- This detects changes but does not replace immutable generation-addressed files, atomic CMS publication or authenticated bidirectional sync. WordPress legacy publication without an official sequence may retain second-resolution limitations.
