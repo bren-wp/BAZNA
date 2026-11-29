@@ -11,6 +11,18 @@ final class Brendigo_Sidrena_Cijena_Sync_Draft {
     const MAX_ROWS = 5000;
 
     public static function register() {
+        register_rest_route( 'brendigo-bazna/v1', '/sync/woo-intent/(?P<id>[1-9][0-9]{0,11})/(?P<intent>[a-f0-9]{32})', array(
+            array(
+                'methods' => WP_REST_Server::READABLE,
+                'callback' => array( __CLASS__, 'read_woo_intent' ),
+                'permission_callback' => array( __CLASS__, 'authorize_woo' ),
+            ),
+            array(
+                'methods' => WP_REST_Server::CREATABLE,
+                'callback' => array( __CLASS__, 'stage_woo_intent' ),
+                'permission_callback' => array( __CLASS__, 'authorize_woo' ),
+            ),
+        ) );
         register_rest_route( 'brendigo-bazna/v1', '/sync/woo-source/(?P<id>[1-9][0-9]{0,11})', array(
             'methods' => WP_REST_Server::READABLE,
             'callback' => array( __CLASS__, 'read_woo_source' ),
@@ -84,6 +96,116 @@ final class Brendigo_Sidrena_Cijena_Sync_Draft {
         return self::no_store( array( 'schema' => 1, 'mode' => 'woo_source_readonly',
             'revision' => hash( 'sha256', wp_json_encode( $source, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES ) ),
             'source' => $source, 'legal_compliance_certified' => false, 'writable' => false ) );
+    }
+
+
+    /**
+     * Durable staging only. One immutable intent per client-generated ID.
+     * No WooCommerce price setters, publication or historical attestation here.
+     * Authenticated operator can recover the same intent after lost response.
+     */
+    private static function woo_intent_key( $request ) {
+        $id = (string) $request->get_param( 'id' );
+        $intent = $request->get_param( 'intent' );
+        if ( ! is_string( $intent ) || ! preg_match( '/^[a-f0-9]{32}$/D', $intent ) ) {
+            return '';
+        }
+        return 'bazna_woo_intent_v1_' . $id . '_' . $intent;
+    }
+
+    private static function woo_intent_response( $record, $source ) {
+        if ( ! is_array( $record ) || ( $record['schema'] ?? null ) !== 1 ||
+            ! is_string( $record['expected_revision'] ?? null ) ||
+            ! is_array( $record['before'] ?? null ) ||
+            ! hash_equals( $record['expected_revision'], hash( 'sha256', wp_json_encode(
+                $record['before'], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES ) ) ) ) {
+            return new WP_Error( 'bazna_woo_intent_corrupt', 'Integritet spremljenog nacrta nije potvrđen.', array( 'status' => 503 ) );
+        }
+        return self::no_store( array(
+            'schema' => 1,
+            'mode' => 'woo_price_intent',
+            'intent' => $record,
+            'status' => hash_equals( $record['expected_revision'], $source['revision'] ) ? 'staged' : 'source_changed',
+            'current_revision' => $source['revision'],
+            'applied' => false,
+            'published' => false,
+            'legal_compliance_certified' => false,
+        ) );
+    }
+
+    public static function read_woo_intent( $request ) {
+        $permission = self::authorize_woo( $request );
+        if ( true !== $permission ) return $permission;
+        $key = self::woo_intent_key( $request );
+        if ( '' === $key ) return new WP_Error( 'bazna_woo_intent_id', 'Neispravna oznaka nacrta.', array( 'status' => 400 ) );
+        $record = get_option( $key, null );
+        if ( null === $record ) return new WP_Error( 'bazna_woo_intent_missing', 'Nacrt nije pronađen.', array( 'status' => 404 ) );
+        $response = self::read_woo_source( $request );
+        if ( is_wp_error( $response ) ) return $response;
+        return self::woo_intent_response( $record, $response->get_data() );
+    }
+
+    public static function stage_woo_intent( $request ) {
+        $permission = self::authorize_woo( $request );
+        if ( true !== $permission ) return $permission;
+        $key = self::woo_intent_key( $request );
+        $body = $request->get_body();
+        if ( '' === $key || ! is_string( $body ) || strlen( $body ) > 4096 ) {
+            return new WP_Error( 'bazna_woo_intent_input', 'Neispravan zahtjev za nacrt.', array( 'status' => 400 ) );
+        }
+        $input = json_decode( $body, true );
+        // Production clients put route IDs in the URL, not in the JSON body.
+        if ( ! is_array( $input ) || count( $input ) !== 2 ||
+            ! is_string( $input['expected_revision'] ?? null ) ||
+            ! preg_match( '/^[a-f0-9]{64}$/D', $input['expected_revision'] ) ||
+            ! is_string( $input['regular_price'] ?? null ) ||
+            ! preg_match( '/^(?:0|[1-9][0-9]{0,8})\.[0-9]{2}$/D', $input['regular_price'] ) ) {
+            return new WP_Error( 'bazna_woo_intent_fields', 'Potrebni su revizija i redovna cijena s dvije decimale.', array( 'status' => 400 ) );
+        }
+        $response = self::read_woo_source( $request );
+        if ( is_wp_error( $response ) ) return $response;
+        $snapshot = $response->get_data();
+        $source = $snapshot['source'];
+        $existing = get_option( $key, null );
+        if ( null === $existing ) {
+            if ( ! hash_equals( $snapshot['revision'], $input['expected_revision'] ) ) {
+                return new WP_Error( 'bazna_woo_intent_conflict', 'Izvorna cijena je izmijenjena. Ponovno preuzmite stavku.', array( 'status' => 409 ) );
+            }
+            // Only straightforward EUR regular-price cases in this protocol.
+            // Sales, scheduled promotions, dynamic pricing and tax changes
+            // need separate reviewed contracts before live application.
+            if ( 'EUR' !== $source['currency'] || '' !== $source['sale'] ||
+                '' !== $source['sale_from'] || '' !== $source['sale_to'] ||
+                $source['regular'] !== $source['current'] ) {
+                return new WP_Error( 'bazna_woo_intent_unsupported', 'Stavka zahtijeva zaseban pregled cijene ili posebne prodaje.', array( 'status' => 409 ) );
+            }
+            $record = array(
+                'schema' => 1,
+                'product_id' => $source['id'],
+                'intent_id' => (string) $request->get_param( 'intent' ),
+                'operator_id' => get_current_user_id(),
+                'created_at' => gmdate( 'c' ),
+                'expected_revision' => $input['expected_revision'],
+                'regular_price' => $input['regular_price'],
+                'before' => $source,
+            );
+            if ( add_option( $key, $record, '', false ) ) {
+                return self::woo_intent_response( $record, $snapshot );
+            }
+            // Unique option name prevents overwriting a concurrent request.
+            // Invalidate negative-cache entries before recovering the winner.
+            wp_cache_delete( $key, 'options' );
+            wp_cache_delete( 'notoptions', 'options' );
+            $existing = get_option( $key, null );
+        }
+        if ( ! is_array( $existing ) ||
+            ( $existing['product_id'] ?? null ) !== $source['id'] ||
+            ( $existing['intent_id'] ?? null ) !== $request->get_param( 'intent' ) ||
+            ( $existing['expected_revision'] ?? null ) !== $input['expected_revision'] ||
+            ( $existing['regular_price'] ?? null ) !== $input['regular_price'] ) {
+            return new WP_Error( 'bazna_woo_intent_reuse', 'Oznaka nacrta već pripada drugom zahtjevu ili spremanje nije potvrđeno.', array( 'status' => 409 ) );
+        }
+        return self::woo_intent_response( $existing, $snapshot );
     }
 
     /** WP Application Passwords or nonce-authenticated sessions; always HTTPS. */
