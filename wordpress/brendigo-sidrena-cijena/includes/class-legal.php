@@ -23,6 +23,20 @@ final class Brendigo_Sidrena_Cijena_Legal {
     const PRICE_REDUCTION_LOOKBACK_DAYS = 30;
     const UNIT_PRICE_RULE_EFFECTIVE_FROM = '2026-09-26';
     const PUBLICATION_DEADLINE = '11:00';
+    const PUBLICATION_SAFETY_SLOT = '10:30';
+
+    /** Croatian legal clock is independent of WordPress display timezone. */
+    public static function publication_timezone() {
+        return new DateTimeZone( 'Europe/Zagreb' );
+    }
+
+    /** Keep earlier operator choices; leave a buffer for scheduled execution. */
+    public static function effective_publication_time( $value ) {
+        if ( ! is_string( $value ) || ! preg_match( '/^(?:[01][0-9]|2[0-3]):[0-5][0-9]$/D', $value ) ) {
+            return '07:00';
+        }
+        return strcmp( $value, self::PUBLICATION_SAFETY_SLOT ) > 0 ? self::PUBLICATION_SAFETY_SLOT : $value;
+    }
     const CONSUMER_LAW_REVISION = 'NN-59-2026';
     const UNIT_PRICE_RULE_REVISION = 'NN-105-2026';
 

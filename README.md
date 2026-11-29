@@ -10,7 +10,7 @@ BAZNA objedinjuje upravljanje proizvodima, uslugama, baznim cijenama i javnim cj
 
 <p align="center"><a href="https://github.com/bren-wp/BAZNA/releases"><strong>Preuzmite BAZNA</strong></a> · <a href="https://wordpress.org/plugins/brendigo-sidrena-cijena/">WordPress dodatak</a> · <a href="#odaberite-svoju-platformu">Odaberite platformu</a></p>
 
-**1.5.27** · [Preuzmite dostupna izdanja](https://github.com/bren-wp/BAZNA/releases)
+**BAZNA 1.5.27** · [Preuzmite objavljena izdanja](https://github.com/bren-wp/BAZNA/releases)
 
 ## Sve cijene na jednom mjestu
 
@@ -21,9 +21,14 @@ BAZNA objedinjuje upravljanje proizvodima, uslugama, baznim cijenama i javnim cj
 | **Poslovnice** | Odvojeni cjenici za različita prodajna mjesta. |
 | **Javni cjenici** | Pregledan HTML i strojno čitljive CSV/XML datoteke. |
 | **Arhiva** | Pregled prethodno objavljenih cjenika. |
+| **Zakonske iznimke** | Privatna evidencija procjena i dokaza u podržanim administratorskim sučeljima, bez automatskog izuzimanja cijena. |
 | **Cijena na upit** | Prikaz usluga čiji iznos ovisi o opsegu ili drugim kriterijima. |
 
-<p align="center"><img src="branding/bazna-readme-hero.svg" alt="Promotivna ilustracija BAZNA ekosustava" width="820" /></p>
+## Pogledajte BAZNA u radu
+
+Pregled proizvoda, usluga, javnog cjenika i zakonskih iznimaka na računalu i mobilnim uređajima.
+
+[Galerija stvarnih prikaza Web i Joomla sučelja](https://github.com/bren-wp/BAZNA/actions/runs/46319263025/artifacts/15333427004) — snimke izvedenih sučelja s demonstracijskim podacima.
 
 ## Odaberite svoju platformu
 
@@ -37,7 +42,7 @@ BAZNA objedinjuje upravljanje proizvodima, uslugama, baznim cijenama i javnim cj
 | **Android** | Mobilni pregled objavljenih cijena, poslovnica, usluga i arhive. | [Android](android/README.md) |
 | **Windows** | Lokalno uređivanje kataloga, povijesti cijena i priprema izvoza. | [Windows](desktop/README.md) |
 
-Dostupne instalacijske pakete i njihove verzije pronađite u [BAZNA izdanjima](https://github.com/bren-wp/BAZNA/releases). Android služi za čitanje javnih podataka, Windows za lokalni rad, a objava se provodi u povezanom web sustavu. Shopify zahtijeva autoriziranu trgovinu i zasebno postavljanje; nije ponuđen kao javna aplikacija u Shopify App Storeu.
+Dostupne instalacijske pakete i njihove verzije pronađite u [BAZNA izdanjima](https://github.com/bren-wp/BAZNA/releases). Android omogućuje javni pregled cijena, a Windows lokalno uređivanje kataloga. Pristup privatnom uređivanju cijena ovisi o podržanom sustavu i administratorskim ovlastima. Objavu cjenika provodi povezani web sustav. Shopify zahtijeva autoriziranu trgovinu i zasebno postavljanje; nije ponuđen kao javna aplikacija u Shopify App Storeu.
 
 ## Javni cjenici na vašoj stranici
 
