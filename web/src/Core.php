@@ -533,7 +533,9 @@ final class Core
             // Incomplete copies remain clearly named .partial and never
             // replace an existing verified backup.
             $files = [];
-            $names = ['draft.json', 'published.json', 'archive.json'];
+            $names = ['draft.json', 'published.json', 'archive.json', 'legal-exemptions.json'];
+            // Never make a verified copy of a corrupt advisory register.
+            $this->exemptionRegister();
             foreach ($this->read('archive.json')['versions'] ?? [] as $entry) {
                 $id = $entry['id'] ?? '';
                 if (!is_string($id) || !preg_match('/^[0-9]{14}-[a-f0-9]{12}$/D', $id) ||
@@ -542,7 +544,7 @@ final class Core
                 }
                 $names[] = $entry['file'];
             }
-            if (count($names) > 10003 || count(array_unique($names)) !== count($names)) {
+            if (count($names) > 10004 || count(array_unique($names)) !== count($names)) {
                 throw new RuntimeException('Prevelik ili dupliciran indeks sigurnosne kopije.');
             }
             foreach ($names as $name) {
@@ -684,12 +686,12 @@ final class Core
         $doc = json_decode($manifest, true, 10, JSON_THROW_ON_ERROR);
         $schema = $doc['schema'] ?? null;
         if (!in_array($schema, [1, 2], true) || ($doc['site'] ?? null) !== rtrim($site, '/') ||
-            !is_array($doc['files'] ?? null) || count($doc['files']) > 10003) {
+            !is_array($doc['files'] ?? null) || count($doc['files']) > 10004) {
             throw new RuntimeException('Sigurnosna kopija ne pripada ovoj instalaciji.');
         }
         $expected = ['manifest.json', 'manifest.hmac'];
         foreach ($doc['files'] as $name => $entry) {
-            if (!preg_match('/^(?:draft|published|archive|archive-[0-9]{14}-[a-f0-9]{12})\.json$/D', $name)) {
+            if (!preg_match('/^(?:draft|published|archive|legal-exemptions|archive-[0-9]{14}-[a-f0-9]{12})\.json$/D', $name)) {
                 throw new RuntimeException('Neispravna datoteka manifesta.');
             }
             $path = $directory . '/' . $name;
@@ -744,6 +746,130 @@ final class Core
         if (file_exists($target) || is_link($target) || !rename($temp, $target)) {
             throw new RuntimeException('Oporavak nije zaključen.');
         }
+    }
+
+
+    /**
+     * Private append-only application register. Checksums detect accidental
+     * damage, not malicious replacement by a privileged storage operator.
+     * Authorization is the responsibility of the private operator entrypoint.
+     */
+    public function exemptionRegister(): array
+    {
+        $path = $this->file('legal-exemptions.json');
+        if (is_link($path)) throw new RuntimeException('Nedopuštena poveznica registra.');
+        if (!is_file($path)) return ['schema' => 1, 'events' => [], 'head' => str_repeat('0', 64)];
+        $register = $this->read('legal-exemptions.json');
+        if (($register['schema'] ?? null) !== 1 || !is_array($register['events'] ?? null) ||
+            !array_is_list($register['events']) || count($register['events']) > 2000) {
+            throw new RuntimeException('Neispravan registar iznimaka.');
+        }
+        $previous = str_repeat('0', 64);
+        foreach ($register['events'] as $index => $event) {
+            if (!is_array($event)) throw new RuntimeException('Neispravan zapis registra.');
+            $hash = $event['hash'] ?? '';
+            unset($event['hash']);
+            if (($event['sequence'] ?? null) !== $index + 1 ||
+                ($event['previous'] ?? '') !== $previous ||
+                !is_string($hash) || !hash_equals(self::draftRevision($event), $hash)) {
+                throw new RuntimeException('Integritet registra nije potvrđen.');
+            }
+            $previous = $hash;
+        }
+        if (($register['head'] ?? '') !== $previous) {
+            throw new RuntimeException('Završna kontrolna vrijednost registra nije potvrđena.');
+        }
+        return $register;
+    }
+
+    private function exemptionRow(string $collection, string $id, string $outlet): array
+    {
+        if (!in_array($collection, ['products', 'services', 'on_request'], true) ||
+            $id === '' || strlen($id) > 800 || !preg_match('/^[A-Za-z0-9-]{0,64}$/D', $outlet)) {
+            throw new InvalidArgumentException('Neispravna oznaka stavke registra.');
+        }
+        $matches = [];
+        foreach ($this->read('draft.json')[$collection] ?? [] as $row) {
+            if (($row['id'] ?? '') === $id && ($row['outlet'] ?? '') === $outlet) $matches[] = $row;
+        }
+        if (count($matches) !== 1) throw new InvalidArgumentException('Stavka ne postoji ili oznaka nije jedinstvena.');
+        return $matches[0];
+    }
+
+    /** Record a new advisory assessment, never modify the catalog or feed. */
+    public function recordExemptionAssessment(string $collection, string $id, string $outlet,
+        string $obligation, array $facts, string $operator, string $expectedRowRevision,
+        string $expectedRegisterHead): array
+    {
+        if (trim($operator) === '' || strlen($operator) > 120 || preg_match('/[\x00-\x1f]/', $operator)) {
+            throw new InvalidArgumentException('Nedostaje oznaka ovlaštenog operatera.');
+        }
+        $allowed = ['reason', 'evidence', 'consumer_offer', 'merchant_website', 'legal_act',
+            'price_determined_by_legal_act', 'restricted_consumer_group_or_payment',
+            'exclusive_individual_offer', 'consumer_specific_needs', 'not_objectively_comparable',
+            'standard_comparable_price_element', 'dynamic_formation', 'no_objectively_comparable_elements',
+            'cannot_link_elements_to_reference_date', 'price_displayed_on_machine',
+            'intermediary_channel_only', 'selling_or_advertising_merchant_products'];
+        foreach ($facts as $name => $value) {
+            if (!in_array($name, $allowed, true) ||
+                (in_array($name, ['reason', 'evidence', 'legal_act'], true)
+                    ? (!is_string($value) || strlen($value) > 800 || preg_match('/[\x00-\x1f]/', $value))
+                    : !is_bool($value))) {
+                throw new InvalidArgumentException('Neispravno polje procjene.');
+            }
+        }
+        if (!is_string($facts['evidence'] ?? null) || strlen(trim($facts['evidence'])) < 12 ||
+            !is_string($facts['reason'] ?? null) || trim($facts['reason']) === '') {
+            throw new InvalidArgumentException('Potrebni su konkretna osnova i dokumentirani dokaz.');
+        }
+        return $this->catalogTransaction(function () use ($collection, $id, $outlet, $obligation,
+            $facts, $operator, $expectedRowRevision, $expectedRegisterHead): array {
+            $row = $this->exemptionRow($collection, $id, $outlet);
+            $revision = self::draftRevision($row);
+            $register = $this->exemptionRegister();
+            if (!hash_equals($revision, $expectedRowRevision) ||
+                !hash_equals($register['head'], $expectedRegisterHead)) {
+                throw new InvalidArgumentException('Podaci ili registar su izmijenjeni. Ponovite pregled.');
+            }
+            if (count($register['events']) >= 2000) {
+                throw new RuntimeException('Registar je dosegnuo granicu. Potreban je kontrolirani arhivski postupak.');
+            }
+            $facts['item_id'] = $id;
+            $facts['reviewed_for'] = $obligation;
+            $assessment = self::assessExemption($facts, $obligation);
+            $event = ['sequence' => count($register['events']) + 1, 'previous' => $register['head'],
+                'created_at' => gmdate('c'), 'operator' => $operator, 'collection' => $collection,
+                'id' => $id, 'outlet' => $outlet, 'row_revision' => $revision,
+                'facts' => $facts, 'assessment' => $assessment];
+            $event['hash'] = self::draftRevision($event);
+            $register['events'][] = $event;
+            $register['head'] = $event['hash'];
+            $this->write('legal-exemptions.json', $register);
+            return $event;
+        });
+    }
+
+    /** Private review: an amended/deleted row invalidates the last assessment. */
+    public function exemptionAssessmentStatus(string $collection, string $id, string $outlet,
+        string $obligation): array
+    {
+        if (!in_array($obligation, ['display', 'publication'], true)) {
+            throw new InvalidArgumentException('Neispravna vrsta obveze.');
+        }
+        $row = $this->exemptionRow($collection, $id, $outlet);
+        $revision = self::draftRevision($row);
+        $register = $this->exemptionRegister();
+        $result = ['status' => 'review_required', 'row_revision' => $revision,
+            'register_head' => $register['head'], 'may_omit_from_feed' => false];
+        foreach (array_reverse($register['events']) as $event) {
+            if ($event['collection'] !== $collection || $event['id'] !== $id ||
+                $event['outlet'] !== $outlet || $event['assessment']['obligation'] !== $obligation) continue;
+            $result['status'] = hash_equals($event['row_revision'], $revision)
+                ? $event['assessment']['status'] : 'stale_review_required';
+            $result['last_event'] = $event['hash'];
+            break;
+        }
+        return $result;
     }
 
     public function recoverPublication(): void

@@ -446,6 +446,33 @@ check($recovery->read('published.json') === $next &&
     $recovery->archiveSnapshot($archiveId) === $old &&
     $recovery->read('archive.json') === $history,
     'Interrupted publication recovers once with original archive intact');
+// Private exemption register: two obligations, append-only evidence and stale review.
+$state = $recovery->exemptionAssessmentStatus('products', 'recovery-a', '', 'display');
+$facts = ['reason' => 'regulated_price', 'evidence' => 'Dokumentirana odluka o cijeni',
+    'consumer_offer' => true, 'price_determined_by_legal_act' => true,
+    'legal_act' => 'Poseban propis, članak 12'];
+$event = $recovery->recordExemptionAssessment('products', 'recovery-a', '', 'display', $facts,
+    'fixture-operator', $state['row_revision'], $state['register_head']);
+check($event['assessment']['status'] === 'exemption_candidate' &&
+    $event['assessment']['may_omit_from_feed'] === false, 'Advisory only');
+check($recovery->exemptionAssessmentStatus('products', 'recovery-a', '', 'publication')['status'] === 'review_required',
+    'Separate publication review');
+$blocked = false;
+try {
+    $recovery->recordExemptionAssessment('products', 'recovery-a', '', 'display', $facts,
+        'fixture-operator', $state['row_revision'], $state['register_head']);
+} catch (InvalidArgumentException $ignored) { $blocked = true; }
+check($blocked, 'Stale register append rejected');
+$draft = $recovery->read('draft.json');
+$draft['products'][0]['maloprodajna_cijena'] = '7,00';
+$recovery->saveDraft($draft, Core::draftRevision($recovery->read('draft.json')));
+check($recovery->exemptionAssessmentStatus('products', 'recovery-a', '', 'display')['status'] === 'stale_review_required',
+    'Price change invalidates prior assessment');
+check($recovery->read('published.json') === $next &&
+    count($recovery->exemptionRegister()['events']) === 1,
+    'Existing published data and historic advisory decision preserved');
+check(!str_contains(json_encode($recovery->discovery()), 'Dokumentirana odluka o cijeni'),
+    'Private exemption evidence not disclosed via discovery');
 // Independent recovery: exact catalog bytes, tamper detection and non-overwrite.
 $key = random_bytes(32);
 $backup = $root . '/verified-copy';
@@ -460,12 +487,13 @@ Core::restoreIndependentBackup($legacy, $legacyRestored, $key, 'https://primjer.
 check((new Core($legacyRestored, 'https://primjer.hr'))->read('published.json') === $next,
     'Legacy schema 1 backups still restore');
 $files = Core::verifyIndependentBackup($backup, $key, 'https://primjer.hr');
-check(isset($files['published.json'], $files[$file]), 'Backup contains original archived and current generation');
+check(isset($files['published.json'], $files[$file], $files['legal-exemptions.json']), 'Backup contains original archive, current generation and private legal register');
 Core::restoreIndependentBackup($backup, $restored, $key, 'https://primjer.hr');
 $restoredCore = new Core($restored, 'https://primjer.hr');
 check($restoredCore->read('published.json') === $next &&
     $restoredCore->archiveSnapshot($archiveId) === $old &&
-    $restoredCore->read('draft.json') === $recovery->read('draft.json'),
+    $restoredCore->read('draft.json') === $recovery->read('draft.json') &&
+    $restoredCore->exemptionRegister() === $recovery->exemptionRegister(),
     'Independent restore preserves draft, publication and archive');
 $blocked = false;
 try { Core::restoreIndependentBackup($backup, $restored, $key, 'https://primjer.hr'); }
@@ -486,6 +514,12 @@ $blocked = false;
 try { Core::verifyIndependentBackup($backup, $key, 'https://primjer.hr'); }
 catch (RuntimeException $ignored) { $blocked = true; }
 check($blocked, 'Tampered publication rejected');
+$brokenRegister = $recovery->exemptionRegister();
+$brokenRegister['events'][0]['facts']['evidence'] = 'Izmijenjeni dokaz';
+$recovery->write('legal-exemptions.json', $brokenRegister);
+$blocked = false;
+try { $recovery->exemptionRegister(); } catch (RuntimeException $ignored) { $blocked = true; }
+check($blocked, 'Corrupted register rejected');
 $remove = static function ($dir) use (&$remove): void {
     foreach (scandir($dir) ?: [] as $part) {
         if ($part === '.' || $part === '..') continue;
