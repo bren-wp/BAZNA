@@ -133,3 +133,6 @@ Existing public routes, storage schemas and package identity are intentionally p
 ## Signed independent regulatory prefix and release gate
 - Standalone and Woo reviews expose private checkpoint identity and automatically verify an independently RSA/SHA-256 signed prefix on each read and append when both optional constants are configured. Site/source/id/obligation binding, invalid configured anchor blocks private review. External directory and files must not be writable by PHP and must be outside WordPress/document roots. No signing key stored in the application. Later events beyond trusted prefix remain unwitnessed; provision, monotonic retention and scheduling remain operator responsibilities. This is not a deployed automated witness service.
 - Release now awaits matching desktop-core regression; core tests run unconditionally on main. Native Woo live atomic apply, real store acceptance, and release 1.5.27 remain open.
+
+## BAZNA 1.5.27 candidate preparation
+- Prepare 1.5.27 Android/WordPress, Android versionCode 30, Windows 0.10.13 and shared PHP adapters 1.1.8. Existing application identifiers, storage schemas and previous release assets unchanged. Release automation retains all 17 assets and candidate labeling, now requiring matching core regression. Final CI, signed AAB, live native Commerce acceptance and stable promotion not yet confirmed.
