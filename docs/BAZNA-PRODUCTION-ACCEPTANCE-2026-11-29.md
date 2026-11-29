@@ -80,3 +80,8 @@ Existing public routes, storage schemas and package identity are intentionally p
 
 ## CI dependency transport resilience
 - Run 46295383655 failed at configuration with Maven Central HTTP 429 resolving kotlin-reflect 2.4.21. Android build and instrumentation build now share a bounded rate-limit retry script. Genuine build/test errors return immediately; no compiler/lint/test or artifact check is disabled and no alternate repository is introduced.
+
+## Native Drupal Commerce draft import
+- Native Form API route imports selected store's active published Commerce variations using access-checked entity queries; explicit EUR final retail-price confirmation, 500 row cap, no Commerce writes or publication. Merge uses store ID and variation UUID, preserves merchant historic evidence and manual data, and blocks missing previously imported rows. Offline projection tests and packaging assertions added.
+- Historic attestation matching in shared Core now includes outlet rather than only row ID; ambiguous old identities revoke verification. Drupal form compares submitted revision with server-side form state and rejects partially blank rows.
+- Live Drupal/Commerce installation, dynamic tax/promotion resolution, reverse synchronization, large catalog import and complete release remain unverified.

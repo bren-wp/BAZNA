@@ -298,12 +298,19 @@ final class Core
             $oldRows = [];
             foreach ($before[$kind] ?? [] as $row) {
                 if (is_array($row) && is_scalar($row['id'] ?? null)) {
-                    $oldRows[(string) $row['id']] = $row;
+                    $key = json_encode([(string) $row['id'], (string) ($row['outlet'] ?? '')], JSON_THROW_ON_ERROR);
+                    // Ambiguous legacy rows cannot carry an old attestation.
+                    $oldRows[$key] = array_key_exists($key, $oldRows) ? false : $row;
                 }
             }
             foreach ($after[$kind] ?? [] as $index => $row) {
                 if (!is_array($row) || !is_scalar($row['id'] ?? null)) continue;
-                $old = $oldRows[(string) $row['id']] ?? null;
+                $key = json_encode([(string) $row['id'], (string) ($row['outlet'] ?? '')], JSON_THROW_ON_ERROR);
+                $old = $oldRows[$key] ?? null;
+                if ($old === false) {
+                    $after[$kind][$index]['historical_verified'] = false;
+                    continue;
+                }
                 // A first documented attestation is permitted while editing
                 // an earlier unverified draft. Only an ALREADY attested
                 // historic value can carry a stale checked flag forward.

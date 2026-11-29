@@ -144,7 +144,7 @@ final class CatalogForm extends FormBase {
     $input = $form_state->getValue('catalog') ?: [];
     $draft = ['outlets' => [], 'products' => [], 'services' => [], 'on_request' => []];
     foreach ($draft as $collection => $unused) {
-      foreach (($input[$collection] ?? []) as $row) {
+      foreach (($input[$collection] ?? []) as $index => $row) {
         if (!is_array($row) || !empty($row['delete'])) continue;
         unset($row['delete']);
         if ($collection === 'outlets') {
@@ -152,6 +152,13 @@ final class CatalogForm extends FormBase {
             trim((string) ($row['name'] ?? '')) === '') continue;
         }
         elseif (trim((string) ($row['naziv'] ?? '')) === '') {
+          // A blank new row is optional, but never silently remove an existing
+          // entry or a partially filled row. Deletion is explicit.
+          foreach ($row as $value) {
+            if (is_scalar($value) && trim((string) $value) !== '' && (string) $value !== '0') {
+              throw new \InvalidArgumentException('Naziv stavke je obvezan.');
+            }
+          }
           continue;
         }
         if (in_array($collection, ['products', 'services'], TRUE)) {
@@ -168,8 +175,11 @@ final class CatalogForm extends FormBase {
       $core = $this->core();
       $draft = $form_state->get('bazna_clean_draft');
       if (!is_array($draft)) throw new \RuntimeException('Nacrt nije validiran.');
-      $revision = $form_state->getValue('expected_revision');
-      $core->saveDraft($draft, is_string($revision) ? $revision : '');
+      $revision = $form_state->get('bazna_expected_revision');
+      if (!is_string($revision) || $revision !== $form_state->getValue('expected_revision')) {
+        throw new \InvalidArgumentException('Neispravna revizija obrasca.');
+      }
+      $core->saveDraft($draft, $revision);
       $button = $form_state->getTriggeringElement();
       if (($button['#name'] ?? '') === 'publish') {
         $core->publish();

@@ -87,3 +87,13 @@ bazna.sync_draft:
   options:
     no_cache: TRUE
   methods: [GET, POST]
+
+bazna.commerce_import:
+  path: '/admin/config/services/bazna/commerce-import'
+  defaults:
+    _form: '\Drupal\bazna\Form\CommerceImportForm'
+    _title: 'BAZNA — Uvoz iz Drupal Commercea'
+  requirements:
+    _permission: 'administer site configuration'
+  options:
+    no_cache: TRUE

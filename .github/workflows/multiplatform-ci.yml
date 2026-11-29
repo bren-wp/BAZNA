@@ -39,6 +39,8 @@ jobs:
         run: php web/tests/test.php
       - name: Shared PHP and Joomla catalog UI, CRUD and stale-write protection
         run: php web/tests/test_editor.php
+      - name: Drupal Commerce private draft import regression tests
+        run: php drupal/tests/test_commerce_import.php
       - name: Shopify HMAC, replay and tenant isolation tests
         run: php shopify/tests/test_proxy.php
       - name: Shopify signed privacy compliance and erasure tests
@@ -107,6 +109,9 @@ jobs:
           test -s /tmp/bazna-drupal/bazna/bazna.routing.yml
           test -s /tmp/bazna-drupal/bazna/src/Controller/BaznaController.php
           test -s /tmp/bazna-drupal/bazna/src/Form/CatalogForm.php
+          test -s /tmp/bazna-drupal/bazna/src/Form/CommerceImportForm.php
+          test -s /tmp/bazna-drupal/bazna/src/Commerce/ImportDraft.php
+          grep -q 'bazna.commerce_import:' /tmp/bazna-drupal/bazna/bazna.routing.yml
           test -s /tmp/bazna-drupal/bazna/vendor/Core.php
           find /tmp/bazna-drupal -name '*.php' -print0 | xargs -0 -n 1 php -l
           grep -q 'bazna.official_feeds:' /tmp/bazna-drupal/bazna/bazna.routing.yml
