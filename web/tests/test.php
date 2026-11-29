@@ -227,6 +227,22 @@ putenv('BAZNA_MAIN_STORE_ADDRESS=Rijeka');
 putenv('BAZNA_MAIN_STORE_CODE=001');
 check(str_contains($core->officialFilename('proizvodi', 'csv'), 'webshop_rijeka_001_ROBA_'),
     'Different-outlet file includes actual main store type/address/code');
+foreach (['csv', 'xml'] as $format) {
+    $publication = $core->officialPublication('proizvodi', $format);
+    check($publication['filename'] === $core->officialFilename('proizvodi', $format),
+        'Official HTTP filename matches the published snapshot');
+    check($publication['format'] === $format &&
+        $publication['body'] === ($format === 'csv'
+            ? $core->officialCsv('proizvodi') : $core->officialXml('proizvodi')),
+        'Official HTTP payload matches the published snapshot');
+}
+$rejected = false;
+try {
+    $core->officialPublication('proizvodi', 'json');
+} catch (InvalidArgumentException $ignored) {
+    $rejected = true;
+}
+check($rejected, 'Unsupported official publication format rejected');
 putenv('BAZNA_MAIN_STORE_TYPE');
 putenv('BAZNA_MAIN_STORE_ADDRESS');
 putenv('BAZNA_MAIN_STORE_CODE');
@@ -256,6 +272,11 @@ try {
 } catch (InvalidArgumentException $ignored) {}
 
 $index = $core->discovery('joomla');
+check(is_string($index['publication_revision']) &&
+    preg_match('/^[a-f0-9]{64}$/D', $index['publication_revision']) === 1,
+    'Public generation token is available without disclosing draft evidence');
+check($index['publication_revision'] === $core->discovery('drupal')['publication_revision'],
+    'All adapters expose the same published generation');
 // This is a source-level contract check; no WP bootstrap, database or live
 // website is needed. It must fail whenever one platform drifts legally.
 if (!defined('ABSPATH')) define('ABSPATH', '/offline-contract-test/');
@@ -291,6 +312,13 @@ foreach ([
 check($index['feeds']['proizvodi']['available_csv'] === true &&
     $index['outlets'][0]['address'] === 'Korzo 12, Rijeka', 'public outlet discovery');
 check($index['platform'] === 'joomla', 'platform name');
+foreach (['web','joomla','drupal','shopify'] as $platform) {
+    $platformIndex = $core->discovery($platform);
+    check($platformIndex['platform'] === $platform &&
+        str_ends_with($platformIndex['feeds']['proizvodi']['xml'], '/proizvodi/xml') &&
+        str_ends_with($platformIndex['outlets'][0]['feeds']['usluge']['xml'], '/usluge/xml?oznaka=RI-01'),
+        'Public CSV/XML discovery parity: ' . $platform);
+}
 check($index['legal']['effective_from'] === '2026-11-17' &&
     $index['legal']['historical_price_verification_required'] === true, 'legal contract');
 check($index['publication']['compliance_certified'] === false, 'no false legal certification');
@@ -359,6 +387,10 @@ $core->publish();
 $archive = $core->archives();
 check(count($archive) === 4 && $archive[0]['kind'] === 'proizvodi',
     'webshop plus branch-specific archived CSV formats');
+$archiveHtml = $core->publicArchiveHtml();
+check(str_contains($archiveHtml, 'Arhiva javnih cjenika') &&
+    str_contains($archiveHtml, Core::esc($archive[0]['url'])) &&
+    str_contains($archiveHtml, 'CSV'), 'Public archive page links published files');
 $branchArchive = array_values(array_filter($archive, static fn($entry) =>
     $entry['kind'] === 'proizvodi' && $entry['outlet'] === 'RI-01'));
 check(count($branchArchive) === 1 &&
@@ -380,6 +412,124 @@ check(!str_contains($core->archiveCsv($matches[1], 'proizvodi'), 'Arhiva cjenika
     'Published archives never disclose documentary source identifiers');
 check(str_contains($core->archiveCsv($matches[1], 'proizvodi'), '5,99'),
     'archive link remains stable after another publication');
+// Emulate process interruption after durable intent and archive file,
+// before replacing the public pointer; then verify repeatable recovery.
+$recovery = new Core($root . '/recovery', 'https://primjer.hr');
+$recovery->saveDraft(['products' => [['id' => 'recovery-a', 'naziv' => 'Artikl',
+    'maloprodajna_cijena' => '5,00']]]);
+$old = $recovery->publish();
+$next = $old;
+$next['products'][0]['maloprodajna_cijena'] = '6,00';
+$next['publication_sequence']++;
+$archiveId = '20261129180000-abcdef123456';
+$file = 'archive-' . $archiveId . '.json';
+$history = $recovery->read('archive.json');
+$history['versions'] = [['id' => $archiveId, 'file' => $file, 'published_at' => $old['published_at']]];
+$recovery->write($file, $old);
+$recovery->write('publication-next.json', $next);
+$recovery->write('publication-history.json', $history);
+$intent = ['schema' => 1, 'archive_file' => $file,
+    'before' => Core::draftRevision($old), 'next' => Core::draftRevision($next),
+    'history' => Core::draftRevision($history)];
+$recovery->write('publication-pending.json', $intent);
+$bad = $next;
+$bad['products'][0]['maloprodajna_cijena'] = '99,00';
+$recovery->write('publication-next.json', $bad);
+$blocked = false;
+try { $recovery->recoverPublication(); } catch (RuntimeException $ignored) { $blocked = true; }
+check($blocked && $recovery->read('published.json') === $old,
+    'Corrupt staged publication fails closed');
+$recovery->write('publication-next.json', $next);
+$recovery->recoverPublication();
+$recovery->recoverPublication();
+check($recovery->read('published.json') === $next &&
+    $recovery->archiveSnapshot($archiveId) === $old &&
+    $recovery->read('archive.json') === $history,
+    'Interrupted publication recovers once with original archive intact');
+// Manual and scheduled official publication share the strict boundary.
+$publishedBeforeStrict = $recovery->read('published.json');
+$historyBeforeStrict = $recovery->read('archive.json');
+$draftBeforeStrict = $recovery->read('draft.json');
+$blocked = false;
+try { $recovery->publish(true, true); } catch (RuntimeException $ignored) { $blocked = true; }
+check($blocked && $recovery->read('published.json') === $publishedBeforeStrict &&
+    $recovery->read('archive.json') === $historyBeforeStrict &&
+    $recovery->read('draft.json') === $draftBeforeStrict,
+    'Incomplete official publication preserves draft, published generation and archive');
+// Private exemption register: two obligations, append-only evidence and stale review.
+$state = $recovery->exemptionAssessmentStatus('products', 'recovery-a', '', 'display');
+$facts = ['reason' => 'regulated_price', 'evidence' => 'Dokumentirana odluka o cijeni',
+    'consumer_offer' => true, 'price_determined_by_legal_act' => true,
+    'legal_act' => 'Poseban propis, članak 12'];
+$event = $recovery->recordExemptionAssessment('products', 'recovery-a', '', 'display', $facts,
+    'fixture-operator', $state['row_revision'], $state['register_head']);
+check($event['assessment']['status'] === 'exemption_candidate' &&
+    $event['assessment']['may_omit_from_feed'] === false, 'Advisory only');
+check($recovery->exemptionAssessmentStatus('products', 'recovery-a', '', 'publication')['status'] === 'review_required',
+    'Separate publication review');
+$blocked = false;
+try {
+    $recovery->recordExemptionAssessment('products', 'recovery-a', '', 'display', $facts,
+        'fixture-operator', $state['row_revision'], $state['register_head']);
+} catch (InvalidArgumentException $ignored) { $blocked = true; }
+check($blocked, 'Stale register append rejected');
+$draft = $recovery->read('draft.json');
+$draft['products'][0]['maloprodajna_cijena'] = '7,00';
+$recovery->saveDraft($draft, Core::draftRevision($recovery->read('draft.json')));
+check($recovery->exemptionAssessmentStatus('products', 'recovery-a', '', 'display')['status'] === 'stale_review_required',
+    'Price change invalidates prior assessment');
+check($recovery->read('published.json') === $next &&
+    count($recovery->exemptionRegister()['events']) === 1,
+    'Existing published data and historic advisory decision preserved');
+check(!str_contains(json_encode($recovery->discovery()), 'Dokumentirana odluka o cijeni'),
+    'Private exemption evidence not disclosed via discovery');
+// Independent recovery: exact catalog bytes, tamper detection and non-overwrite.
+$key = random_bytes(32);
+$backup = $root . '/verified-copy';
+$restored = $root . '/restored-copy';
+$recovery->createIndependentBackup($backup, $key);
+check(!str_contains((string) file_get_contents($backup . '/published.json'), 'maloprodajna_cijena'),
+    'New backup stores encrypted catalog rather than plaintext');
+$legacy = $root . '/legacy-copy';
+$legacyRestored = $root . '/legacy-restored';
+$recovery->createIndependentBackup($legacy, $key, false);
+Core::restoreIndependentBackup($legacy, $legacyRestored, $key, 'https://primjer.hr');
+check((new Core($legacyRestored, 'https://primjer.hr'))->read('published.json') === $next,
+    'Legacy schema 1 backups still restore');
+$files = Core::verifyIndependentBackup($backup, $key, 'https://primjer.hr');
+check(isset($files['published.json'], $files[$file], $files['legal-exemptions.json']), 'Backup contains original archive, current generation and private legal register');
+Core::restoreIndependentBackup($backup, $restored, $key, 'https://primjer.hr');
+$restoredCore = new Core($restored, 'https://primjer.hr');
+check($restoredCore->read('published.json') === $next &&
+    $restoredCore->archiveSnapshot($archiveId) === $old &&
+    $restoredCore->read('draft.json') === $recovery->read('draft.json') &&
+    $restoredCore->exemptionRegister() === $recovery->exemptionRegister(),
+    'Independent restore preserves draft, publication and archive');
+$blocked = false;
+try { Core::restoreIndependentBackup($backup, $restored, $key, 'https://primjer.hr'); }
+catch (RuntimeException $ignored) { $blocked = true; }
+check($blocked, 'Recovery must never overwrite existing destination');
+$blocked = false;
+try { Core::verifyIndependentBackup($backup, random_bytes(32), 'https://primjer.hr'); }
+catch (RuntimeException $ignored) { $blocked = true; }
+check($blocked, 'Wrong independent key rejected');
+$blocked = false;
+try { Core::verifyIndependentBackup($backup, $key, 'https://druga.hr'); }
+catch (RuntimeException $ignored) { $blocked = true; }
+check($blocked, 'Backup from another installation rejected');
+$ciphertext = (string) file_get_contents($backup . '/published.json');
+$ciphertext[30] = chr(ord($ciphertext[30]) ^ 1);
+file_put_contents($backup . '/published.json', $ciphertext);
+$blocked = false;
+try { Core::verifyIndependentBackup($backup, $key, 'https://primjer.hr'); }
+catch (RuntimeException $ignored) { $blocked = true; }
+check($blocked, 'Tampered publication rejected');
+$brokenRegister = $recovery->exemptionRegister();
+$brokenRegister['events'][0]['facts']['evidence'] = 'Izmijenjeni dokaz';
+$recovery->write('legal-exemptions.json', $brokenRegister);
+$blocked = false;
+try { $recovery->exemptionRegister(); } catch (RuntimeException $ignored) { $blocked = true; }
+check($blocked, 'Corrupted register rejected');
 $remove = static function ($dir) use (&$remove): void {
     foreach (scandir($dir) ?: [] as $part) {
         if ($part === '.' || $part === '..') continue;

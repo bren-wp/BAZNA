@@ -10,6 +10,7 @@ define( 'DAY_IN_SECONDS', 86400 );
 
 $GLOBALS['bazna_retention_dir'] = sys_get_temp_dir() . '/bazna-retention-' . bin2hex( random_bytes( 6 ) );
 $GLOBALS['bazna_retention_holds'] = array();
+$GLOBALS['bazna_current_publications'] = array();
 mkdir( $GLOBALS['bazna_retention_dir'] . '/sidrena-cijena', 0700, true );
 
 function retention_check( bool $ok, string $label ): void {
@@ -23,6 +24,9 @@ function wp_upload_dir( ...$args ) {
 }
 function trailingslashit( $path ) { return rtrim( $path, '/\\' ) . '/'; }
 function get_option( $key, $default = null ) {
+    if ( 'bazna_official_publications' === $key ) {
+        return $GLOBALS['bazna_current_publications'];
+    }
     return 'bazna_official_retention_holds' === $key ? $GLOBALS['bazna_retention_holds'] : $default;
 }
 function update_option( $key, $value, $autoload = false ) {
@@ -56,9 +60,13 @@ $old = '12345678903_prodavaonica_Korzo 12_RI-01_ROBA_7_' . $stamp( $now - 45 * D
 $expired = '12345678903_webshop_Ulica 1_001_USLUGE_8_' . $stamp( $now - 42 * DAY_IN_SECONDS ) . '.xml';
 $unheld = '12345678903_prodavaonica_Korzo 14_RI-02_ROBA_9_' . $stamp( $now - 40 * DAY_IN_SECONDS ) . '.csv';
 $recent = '12345678903_prodavaonica_Žrtava 8_RI-03_ROBA_10_' . $stamp( $now - 3 * DAY_IN_SECONDS ) . '.csv';
+$active = '12345678903_prodavaonica_Korzo 22_RI-04_ROBA_11_' . $stamp( $now - 70 * DAY_IN_SECONDS ) . '.csv';
+$GLOBALS['bazna_current_publications'] = array(
+    'RI-04' => array( 'snapshot_files' => array( $active ) ),
+);
 $bad = 'sidrena-cijena.csv';
 $dir = $GLOBALS['bazna_retention_dir'] . '/sidrena-cijena';
-foreach ( array( $old, $expired, $unheld, $recent, $bad ) as $name ) {
+foreach ( array( $old, $expired, $unheld, $recent, $active, $bad ) as $name ) {
     file_put_contents( $dir . '/' . $name, 'public fixture' );
 }
 $GLOBALS['bazna_retention_holds'] = array(
@@ -77,6 +85,12 @@ retention_check( ! file_exists( $dir . '/' . $expired ), 'Expired old official f
 retention_check( ! file_exists( $dir . '/' . $unheld ), 'Unheld old official file can be pruned' );
 retention_check( file_exists( $dir . '/' . $recent ), 'Recently published Croatian-address snapshot remains' );
 retention_check( file_exists( $dir . '/' . $bad ), 'Unrelated public files are not deleted' );
+retention_check( file_exists( $dir . '/' . $active ), 'Current 70-day-old outlet snapshot is never pruned' );
+// A later publication of this outlet starts the minimum retention window.
+$GLOBALS['bazna_current_publications'] = array();
+$GLOBALS['bazna_retention_holds'][ $active ] = $now + 15 * DAY_IN_SECONDS;
+$method->invoke( $feed );
+retention_check( file_exists( $dir . '/' . $active ), 'Former active snapshot survives replacement hold' );
 retention_check( isset( $GLOBALS['bazna_retention_holds'][ $old ] ) &&
     ! isset( $GLOBALS['bazna_retention_holds'][ $expired ] ), 'Unexpired hold persists, expired hold expires' );
 foreach ( scandir( $dir ) as $name ) {

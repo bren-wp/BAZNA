@@ -23,7 +23,6 @@ Shopify **ne izvodi PHP u temi/trgovini**. Ovdje je zaseban PHP backend s Shopif
 ## Ista pravila kao WordPress / PHP / Joomla
 
 - HMAC provjera **svakog** proxy poziva, kontrola vremena, whitelist instaliranih trgovina, segregacija po vlastitom shop identitetu.
-- Licenca se veže za \`shop.myshopify.com\` domenu preko potvrđene Shopify proxy putanje \`/apps/bazna/v1/license-proof\` i postojećeg centralnog BAZNA servisa.
 - GraphQL varijante u EUR se uvoze kao **nacrt**. Shopify \`compareAtPrice\` nije povijesna bazna cijena; ne uvozi se automatski. Prije objave treba unijeti i dokazima potvrditi povijesnu baznu cijenu.
 - Android prima isti \`api_version: 1\`, HTTPS CSV feed, arhivu i pravni profil.
 
@@ -31,7 +30,7 @@ Shopify **ne izvodi PHP u temi/trgovini**. Ovdje je zaseban PHP backend s Shopif
 
 Ovo je **custom-store adapter kandidat 1.1.6**, ne gotov Shopify embedded/OAuth marketplace app. Obvezni privacy webhook endpointi i pretplate sada su implementirani, s provjerom HMAC potpisa, izolacijom trgovina, revokacijom nakon deinstalacije i brisanjem podataka trgovine na potpisani zahtjev. **Još nisu implementirani** puni OAuth za više trgovaca, automatska sigurna pohrana i rotacija tokena, Shopify Billing API, puni embedded merchant UI, sinkronizacija u stvarnom vremenu ili App Store odobrenje. Ne distribuirati u Shopify App Store bez toga i odgovarajuće autorizacije.
 
-Shopify može omogućiti trgovcu promjenu URL-a app proxyja; u tom slučaju mora se uskladiti javni URL u konfiguraciji i Androidu. Podržana tvornička putanja je \`/apps/bazna\`. Ne otkrivajte \`BAZNA_SHOPIFY_CLIENT_SECRET\` niti ključ licence frontend skriptama.
+Shopify može omogućiti trgovcu promjenu URL-a app proxyja; u tom slučaju mora se uskladiti javni URL u konfiguraciji i Androidu. Podržana tvornička putanja je \`/apps/bazna\`. Ne otkrivajte \`BAZNA_SHOPIFY_CLIENT_SECRET\` niti pristupni token frontend skriptama.
 
 Testovi: \`php shopify/tests/test_proxy.php\` i \`php shopify/tests/test_webhooks.php\`.
 
@@ -69,3 +68,7 @@ Komande `status`, `sync` i `publish` rade bez BAZNA licencnog ključa ili servis
 ## Pravila NN 132/2026
 
 BAZNA PHP Core dijeli službenu CSV/XML projekciju i pravni profil s Webom, Joomlom i Drupalom. Shopifyjev potpisani app-proxy ima dodatnu rutu `/v1/sluzbeni/{proizvodi|usluge}/{csv|xml}`, ali potpisane proxy zahtjeve nije dopušteno zaobići ili prikazivati kao javni, nepotpisani endpoint. Trgovac mora provjeriti stvarni povijesni iznos, datum i zakonske iznimke prije objave. Ovo nije odobrena Shopify App Store aplikacija.
+
+## Izolacija trgovina
+
+Za više trgovina spremite zaseban privatni `tenant-config.json` u postojeću mapu `shop-<SHA256 domene>` s poljima `shop`, `BAZNA_TRADER_OIB` ili `BAZNA_TRADER_MB`, te `BAZNA_MAIN_STORE_TYPE`, `BAZNA_MAIN_STORE_ADDRESS`, `BAZNA_MAIN_STORE_CODE` po potrebi. Ne spremajte tokene u taj JSON. Višetrgovinski način ne nasljeđuje globalni OIB/MB. Stara konfiguracija jedne trgovine ostaje kompatibilna. Pri CLI sinkronizaciji više trgovina obvezno postavite `BAZNA_SHOPIFY_ACCESS_TOKEN_SHOP` na točnu autoriziranu domenu uz pripadajući token. Opoziv i operacije trgovine dijele zaključavanje izvan mape koja se briše. Ovo nije OAuth registracija ili pohrana tokena.

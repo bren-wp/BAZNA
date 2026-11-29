@@ -36,7 +36,7 @@ class CatalogRepository {
             warnings.add("Povezana BAZNA platforma ima neobjavljene promjene. Cijene u javnom CSV-u mogu biti zastarjele.")
         }
         if (selectedOutlet.isBlank() && index.allOutletsCsvReady == false) {
-            warnings.add("Neki CSV cjenici poslovnica nisu javno objavljeni. Provjerite svaku poslovnicu u WordPressu.")
+            warnings.add("Neki CSV cjenici poslovnica nisu javno objavljeni. Provjerite svaku poslovnicu na povezanoj platformi.")
         }
         if (index.legal?.rulesRevision == LegalContract.REVISION &&
             index.legal.finalRulebooksVerified == true && selectedOutlet.isBlank()
@@ -55,7 +55,7 @@ class CatalogRepository {
         } else if (index.legal.rulesRevision != LegalContract.REVISION ||
             index.legal.finalRulebooksVerified != true
         ) {
-            warnings.add("WordPress objavljuje zastarjeli pravni profil. Provjerite usklađenje s NN 132/2026 i službene CSV/XML cjenike.")
+            warnings.add("Povezana platforma objavljuje zastarjeli pravni profil. Provjerite usklađenje s NN 132/2026 i službene CSV/XML cjenike.")
         }
         fun safeItems(url: String, label: String, ready: Boolean?): List<PriceItem> {
             if (ready == false) {
@@ -125,6 +125,15 @@ class CatalogRepository {
             }
         }.orEmpty()
 
+        // A newly published catalog can arrive between separate feed GETs.
+        // Do not install a mixed snapshot when a supported server reports a
+        // different generation. The view model retains the previous snapshot.
+        if (index.publicationRevision != null) {
+            val after = CatalogDiscovery.parse(readDiscovery(site), site)
+            if (!samePublicationGeneration(index, after)) {
+                throw IOException("Cjenik je izmijenjen tijekom učitavanja. Osvježite podatke.")
+            }
+        }
         CatalogSnapshot(site.display, index, products, services, archive, warnings, onRequest)
     }
 
@@ -198,6 +207,11 @@ class CatalogRepository {
         throw IOException("Previše preusmjeravanja.")
     }
 }
+
+/** Legacy publishers do not offer a generation token; do not invent one. */
+internal fun samePublicationGeneration(before: CatalogIndex, after: CatalogIndex): Boolean =
+    before.publicationRevision == null ||
+        (before.platform == after.platform && before.publicationRevision == after.publicationRevision)
 
 /** Only routing mismatches warrant an alternative WordPress endpoint. */
 internal fun shouldFallbackToPlainRest(exception: Exception): Boolean =

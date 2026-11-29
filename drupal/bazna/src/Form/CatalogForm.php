@@ -36,6 +36,15 @@ final class CatalogForm extends FormBase {
       return $form;
     }
     $form['#tree'] = TRUE;
+    // Keep the original server-side revision for the lifetime of this form.
+    // Rebuilding a submitted stale form must not silently advance it.
+    if ($form_state->get('bazna_expected_revision') === NULL) {
+      $form_state->set('bazna_expected_revision', Core::draftRevision($draft));
+    }
+    $form['expected_revision'] = [
+      '#type' => 'hidden',
+      '#default_value' => $form_state->get('bazna_expected_revision'),
+    ];
     $form['#attached']['library'][] = 'bazna/admin';
     $form['introduction'] = [
       '#markup' => '<p><strong>BAZNA</strong> · Uredite nacrt, provjerite izvornu evidenciju i zasebno objavite cjenik. '
@@ -59,6 +68,18 @@ final class CatalogForm extends FormBase {
         'id', 'naziv', 'kriteriji', 'outlet',
       ]],
     ];
+    $labels = [
+      'id' => 'Oznaka stavke', 'naziv' => 'Naziv', 'sku' => 'Šifra robe',
+      'marka' => 'Marka robe', 'neto_kolicina' => 'Neto količina', 'jedinica_mjere' => 'Jedinica mjere',
+      'ean_barkod' => 'EAN barkod', 'barkod' => 'Barkod', 'maloprodajna_cijena' => 'Maloprodajna cijena (€)',
+      'sidrena_cijena' => 'Bazna cijena (€)', 'sidrena_datum' => 'Datum bazne cijene',
+      'historical_source' => 'Oznaka povijesnog dokaza', 'reference_scope' => 'Referentna skupina',
+      'historical_method' => 'Način određivanja bazne cijene', 'cijena_jedinice_mjere' => 'Cijena za jedinicu mjere (€)',
+      'naziv_posebnog_oblika' => 'Poseban oblik prodaje (prazno ako se ne primjenjuje)',
+      'dostupnost' => 'Dostupnost', 'slika_url' => 'HTTPS adresa slike', 'outlet' => 'Oznaka poslovnice',
+      'code' => 'Oznaka poslovnice', 'name' => 'Naziv poslovnice', 'address' => 'Adresa',
+      'type' => 'Vrsta prodajnog mjesta', 'kriteriji' => 'Kriteriji određivanja cijene',
+    ];
     foreach ($groups as $key => $group) {
       $form['catalog'][$key] = [
         '#type' => 'details', '#title' => $group['label'],
@@ -73,14 +94,14 @@ final class CatalogForm extends FormBase {
         if (!is_array($row)) $row = [];
         $form['catalog'][$key][$number] = [
           '#type' => 'details',
-          '#title' => ($row['naziv'] ?? $row['name'] ?? '') ?: ($key . ' #' . ($number + 1)),
+          '#title' => ($row['naziv'] ?? $row['name'] ?? '') ?: ('Nova stavka ' . ($number + 1)),
           '#open' => $number === count($rows) - 1,
         ];
         foreach ($group['fields'] as $field) {
           $form['catalog'][$key][$number][$field] = [
             '#type' => $field === 'sidrena_datum' ? 'date' :
               (in_array($field, ['reference_scope', 'historical_method'], TRUE) ? 'select' : 'textfield'),
-            '#title' => str_replace('_', ' ', ucfirst($field)),
+            '#title' => $labels[$field],
             '#default_value' => (string) ($row[$field] ?? ''),
             '#maxlength' => $field === 'naziv' ? 240 : 800,
             '#options' => $field === 'reference_scope' ? [
@@ -135,7 +156,7 @@ final class CatalogForm extends FormBase {
     $input = $form_state->getValue('catalog') ?: [];
     $draft = ['outlets' => [], 'products' => [], 'services' => [], 'on_request' => []];
     foreach ($draft as $collection => $unused) {
-      foreach (($input[$collection] ?? []) as $row) {
+      foreach (($input[$collection] ?? []) as $index => $row) {
         if (!is_array($row) || !empty($row['delete'])) continue;
         unset($row['delete']);
         if ($collection === 'outlets') {
@@ -143,6 +164,13 @@ final class CatalogForm extends FormBase {
             trim((string) ($row['name'] ?? '')) === '') continue;
         }
         elseif (trim((string) ($row['naziv'] ?? '')) === '') {
+          // A blank new row is optional, but never silently remove an existing
+          // entry or a partially filled row. Deletion is explicit.
+          foreach ($row as $value) {
+            if (is_scalar($value) && trim((string) $value) !== '' && (string) $value !== '0') {
+              throw new \InvalidArgumentException('Naziv stavke je obvezan.');
+            }
+          }
           continue;
         }
         if (in_array($collection, ['products', 'services'], TRUE)) {
@@ -159,11 +187,20 @@ final class CatalogForm extends FormBase {
       $core = $this->core();
       $draft = $form_state->get('bazna_clean_draft');
       if (!is_array($draft)) throw new \RuntimeException('Nacrt nije validiran.');
-      $core->saveDraft($draft);
+      $revision = $form_state->get('bazna_expected_revision');
+      if (!is_string($revision) || $revision !== $form_state->getValue('expected_revision')) {
+        throw new \InvalidArgumentException('Neispravna revizija obrasca.');
+      }
+      $core->saveDraft($draft, $revision);
       $button = $form_state->getTriggeringElement();
       if (($button['#name'] ?? '') === 'publish') {
-        $core->publish();
-        $this->messenger()->addStatus('BAZNA: provjereni nacrt je javno objavljen.');
+        try {
+          $core->publish(TRUE, TRUE);
+          $this->messenger()->addStatus('BAZNA: provjereni nacrt je javno objavljen.');
+        }
+        catch (\RuntimeException $error) {
+          $this->messenger()->addWarning('BAZNA: nacrt je spremljen, ali objava nije izvršena. Provjerite obvezne podatke, dokaze i identifikaciju trgovca.');
+        }
       }
       else {
         if (getenv('BAZNA_AUTO_PUBLISH_VERIFIED') === '1') {
@@ -179,6 +216,9 @@ final class CatalogForm extends FormBase {
           $this->messenger()->addStatus('BAZNA: nacrt je spremljen, nije javno objavljen.');
         }
       }
+    }
+    catch (\InvalidArgumentException $error) {
+      $this->messenger()->addError('Nacrt nije spremljen. Osvježite obrazac i provjerite podatke prije ponovnog spremanja.');
     }
     catch (\Throwable $error) {
       \Drupal::logger('bazna')->error('Catalog operation failed: @type', ['@type' => get_class($error)]);

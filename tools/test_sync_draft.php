@@ -36,6 +36,7 @@ class SyncRequest {
     public function __construct( $data ) { $this->body = json_encode( $data ); }
     public function get_header( $key ) { return strlen( $this->body ); }
     public function get_body() { return $this->body; }
+    public function get_param( $name ) { return json_decode( $this->body, true )[$name] ?? null; }
 }
 class Brendigo_Sidrena_Cijena_Plugin {
     public static function current_user_can_manage() { return $GLOBALS['sync_manager']; }
@@ -98,6 +99,25 @@ function add_option( $key, $value, $deprecated = '', $autoload = false ) {
     $GLOBALS['sync_lock'] = $value;
     return true;
 }
+class WC_Product {
+    public function get_id() { return 7; }
+    public function get_parent_id( $context ) { return $GLOBALS['woo_parent'] ?? 0; }
+    public function is_type( $types ) { return in_array( $this->get_type(), $types, true ); }
+    public function get_type() { return $GLOBALS['woo_type'] ?? 'simple'; }
+    public function get_name( $context ) { return 'Primjer'; }
+    public function get_regular_price( $context ) { return '12.00'; }
+    public function get_sale_price( $context ) { return ''; }
+    public function get_price( $context ) { return $GLOBALS['woo_price'] ?? '12.00'; }
+    public function get_tax_class( $context ) { return ''; }
+    public function get_tax_status( $context ) { return 'taxable'; }
+    public function get_status( $context ) { return 'publish'; }
+    public function get_date_on_sale_from( $context ) { return null; }
+    public function get_date_on_sale_to( $context ) { return null; }
+}
+function wc_get_product( $id ) { return $id === 7 ? new WC_Product() : false; }
+function current_user_can( $cap, $id ) { return $cap === 'edit_post' && $id === 7; }
+function get_woocommerce_currency() { return 'EUR'; }
+function wc_prices_include_tax() { return true; }
 require_once __DIR__ . '/../wordpress/brendigo-sidrena-cijena/includes/class-sync-draft.php';
 
 $sync = 'Brendigo_Sidrena_Cijena_Sync_Draft';
@@ -156,4 +176,18 @@ sync_check( $sync::write( new SyncRequest( $delete ) ) instanceof WP_Error, 'Del
 $delete['confirm_delete'] = true;
 $deleted = $sync::write( new SyncRequest( $delete ) );
 sync_check( $deleted instanceof SyncResponse && $GLOBALS['sync_rows'] === array(), 'Explicit delete updates only draft' );
-echo "PASS: BAZNA authenticated sync, revision conflicts, lock, evidence and no publication\n";
+$GLOBALS['sync_woo'] = true;
+$source = $sync::read_woo_source( new SyncRequest( ['id' => 7] ) );
+sync_check( $source instanceof SyncResponse && $source->data['mode'] === 'woo_source_readonly' &&
+    $source->data['writable'] === false && $source->data['legal_compliance_certified'] === false &&
+    $source->data['source']['currency'] === 'EUR', 'Woo source is read-only and not a legal certification' );
+$GLOBALS['woo_price'] = '13.00';
+$changedSource = $sync::read_woo_source( new SyncRequest( ['id' => 7] ) );
+sync_check( $changedSource->data['revision'] !== $source->data['revision'], 'Changed source price invalidates revision' );
+$GLOBALS['woo_parent'] = 8;
+sync_check( $sync::read_woo_source( new SyncRequest( ['id' => 7] ) ) instanceof WP_Error, 'Parent edit capability required' );
+$GLOBALS['woo_parent'] = 0;
+$GLOBALS['woo_type'] = 'variable';
+sync_check( $sync::read_woo_source( new SyncRequest( ['id' => 7] ) ) instanceof WP_Error, 'Variable group is not an editable price' );
+sync_check( $sync::read_woo_source( new SyncRequest( ['id' => 8] ) ) instanceof WP_Error, 'Unauthorized product rejected' );
+echo "PASS: BAZNA authenticated sync, revision conflicts, lock, evidence and read-only Woo source\n";

@@ -7,7 +7,7 @@ $tabs = [
     'na-upit' => 'Cijena na upit',
     'poslovnice' => 'Poslovnice', 'uvoz-izvoz' => 'Uvoz/Izvoz',
     'javni-cjenici' => 'Javni cjenici', 'arhiva' => 'Arhiva',
-    'postavke' => 'Postavke',
+    'iznimke' => 'Zakonske iznimke', 'postavke' => 'Postavke',
 ];
 $tab = (string) ($_GET['tab'] ?? 'pregled');
 if (!isset($tabs[$tab])) $tab = 'pregled';
@@ -61,11 +61,15 @@ header("Content-Security-Policy: default-src 'none'; style-src 'self'; form-acti
     '<input type="hidden" name="_csrf" value="' . bazna_html($csrf) . '">',
     (int) ($_GET['page'] ?? 1)
 ) ?>
+<?php elseif ($tab === 'iznimke'): ?>
+<?= \Brendigo\Bazna\AdminCatalog::renderExemptions($core, $core->link('bazna/admin?tab=iznimke'),
+    '<input type="hidden" name="_csrf" value="' . bazna_html($csrf) . '">', $_GET) ?>
 <?php elseif ($tab === 'uvoz-izvoz'): ?>
 <section class="bazna-panel"><h2>Uvoz i izvoz cjelokupnog kataloga</h2>
 <p>Za uobičajeno uređivanje koristite kartice Proizvodi, Usluge i Poslovnice. Uvoz zahtijeva provjerene bazne cijene.</p>
 <form method="post" action="<?= bazna_html($core->link('bazna/admin?tab=' . $tab)) ?>">
 <input type="hidden" name="action" value="save"><input type="hidden" name="_csrf" value="<?= bazna_html($csrf) ?>">
+<input type="hidden" name="expected_revision" value="<?= bazna_html(\Brendigo\Bazna\Core::draftRevision($draft)) ?>">
 <label>Nacrt kataloga (JSON)
 <textarea class="bazna-editor" name="catalog" spellcheck="false" required><?= bazna_html((string) $pretty) ?></textarea></label>
 <button type="submit">Spremi nacrt</button></form>

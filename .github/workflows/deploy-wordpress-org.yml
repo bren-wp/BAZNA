@@ -55,6 +55,7 @@ jobs:
           grep -Fq "BRENDIGO_SIDRENA_CIJENA_VERSION', '$version'" "$plugin/brendigo-sidrena-cijena.php"
           git rev-parse --verify "refs/tags/$version^{commit}" >/dev/null
           gh release view "$version" --repo "$GITHUB_REPOSITORY" >/dev/null
+          [[ "$(gh release view "$version" --repo "$GITHUB_REPOSITORY" --json isDraft,isPrerelease --jq '.isDraft or .isPrerelease')" == "false" ]] || { echo "::error::Only stable reviewed releases may be deployed to WordPress.org"; exit 1; }
           # The cross-platform release may already exist before this workflow
           # is merged. Deploy its unchanged plugin files, NOT unpublished edits.
           if ! git diff --quiet "$version" HEAD -- "$plugin"; then

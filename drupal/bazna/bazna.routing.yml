@@ -37,6 +37,15 @@ bazna.official_feeds:
     kind: 'proizvodi|usluge'
     format: 'csv|xml'
   methods: [GET]
+bazna.compatibility_archive:
+  path: '/bazna/v1/arhiva/{id}/{kind}/csv'
+  defaults:
+    _controller: '\Drupal\bazna\Controller\BaznaController::compatibilityArchive'
+  requirements:
+    _permission: 'access content'
+    id: '[0-9]{14}-[a-f0-9]{12}'
+    kind: 'proizvodi|usluge'
+  methods: [GET]
 bazna.official_archive:
   path: '/bazna/v1/arhiva/{id}/sluzbeni/{kind}/{format}'
   defaults:
@@ -54,6 +63,13 @@ bazna.catalog:
   requirements:
     _permission: 'access content'
   methods: [GET]
+bazna.archive_page:
+  path: '/bazna/arhiva'
+  defaults:
+    _controller: '\Drupal\bazna\Controller\BaznaController::archivePage'
+  requirements:
+    _permission: 'access content'
+  methods: [GET]
 bazna.admin:
   path: '/admin/config/services/bazna'
   defaults:
@@ -61,3 +77,23 @@ bazna.admin:
     _title: 'BAZNA — Bazne cijene'
   requirements:
     _permission: 'administer site configuration'
+
+bazna.sync_draft:
+  path: '/bazna/v1/sync/draft'
+  defaults:
+    _controller: '\Drupal\bazna\Controller\BaznaController::syncDraft'
+  requirements:
+    _access: 'TRUE'
+  options:
+    no_cache: TRUE
+  methods: [GET, POST]
+
+bazna.commerce_import:
+  path: '/admin/config/services/bazna/commerce-import'
+  defaults:
+    _form: '\Drupal\bazna\Form\CommerceImportForm'
+    _title: 'BAZNA — Uvoz iz Drupal Commercea'
+  requirements:
+    _permission: 'administer site configuration'
+  options:
+    no_cache: TRUE

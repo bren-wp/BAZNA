@@ -56,6 +56,24 @@ foreach (['usluge', 'poslovnice', 'na-upit'] as $tab) {
     verifyEditor(str_contains($html, $tab === 'na-upit' ? 'Spremi novu stavku' : 'Spremi izmjene'),
         'same UI reused on '.$tab);
 }
+$serviceView = AdminCatalog::render('usluge', $original, '?tab=usluge', '');
+verifyEditor(!str_contains($serviceView, 'name="row[sku]"') &&
+    !str_contains($serviceView, 'name="row[ean_barkod]"') &&
+    !str_contains($serviceView, 'discount_lowest_30d') &&
+    str_contains($serviceView, 'name="row[naziv_posebnog_oblika]"'),
+    'Service editor omits goods-only controls and keeps special-sale flag');
+$placePost = AdminCatalog::fromPost(['row' => [
+    'code' => 'RI-01', 'name' => 'Rijeka', 'address' => 'Korzo 12', 'type' => 'Klasična prodavaonica',
+]]);
+verifyEditor($placePost['type'] === 'Klasična prodavaonica', 'Required place classification survives POST');
+$service = $original['services'][0];
+$core->modifyRow('services', 0, array_replace($service, ['sku' => 'OLD-SERVICE-SKU']), rowHash($service));
+$service = $core->read('draft.json')['services'][0];
+$core->modifyRow('services', 0, ['id' => $service['id'], 'naziv' => $service['naziv'],
+    'maloprodajna_cijena' => '4,99', 'naziv_posebnog_oblika' => 'NE'], rowHash($service));
+$preserved = $core->read('draft.json')['services'][0];
+verifyEditor($preserved['sku'] === 'OLD-SERVICE-SKU' && $preserved['naziv_posebnog_oblika'] === '',
+    'Removed goods controls preserve saved service metadata; explicit NE is not a promotion');
 $inquiryView = AdminCatalog::render(
     'na-upit', $original, 'https://primjer.hr/bazna/admin?tab=na-upit',
     '<input name="_csrf" value="test">'
@@ -101,6 +119,23 @@ try {
     $core->modifyRow('products', 0, $changed, rowHash($original['products'][0]));
     throw new RuntimeException('Stale edit overwrote newer data.');
 } catch (InvalidArgumentException $ignored) {}
+// Full document imports must not overwrite edits made while a remote
+// fetch or a native CMS form was open.
+$staleRejected = false;
+try {
+    $core->saveDraft($original, Core::draftRevision($original));
+} catch (InvalidArgumentException $ignored) { $staleRejected = true; }
+verifyEditor($staleRejected &&
+    $core->read('draft.json')['products'][0]['maloprodajna_cijena'] === '12,59' &&
+    count($core->read('draft.json')['on_request']) === 1,
+    'Stale full-document import preserves newer price and unrelated inquiry');
+$latest = $core->read('draft.json');
+$core->saveDraft($latest, Core::draftRevision($latest));
+verifyEditor($core->read('draft.json') === $latest, 'Current revision is accepted without data loss');
+$missingRejected = false;
+try { $core->saveDraft($original, ''); }
+catch (InvalidArgumentException $ignored) { $missingRejected = true; }
+verifyEditor($missingRejected, 'Missing external revision is rejected');
 $newProduct = [
     'naziv' => 'Novi artikl', 'maloprodajna_cijena' => '2,49',
     'outlet' => 'RI-01',
@@ -153,6 +188,64 @@ verifyEditor(str_contains($escapedHtml, '&lt;img') &&
     'published criteria are escaped for Joomla, Shopify and PHP');
 verifyEditor(!str_contains($core->csv('usluge'), '<img'),
     'non-numeric inquiry services never leak into price CSV');
+// Private price-only synchronization contract: no publication, no historic
+// fields or unrelated records can be changed through this endpoint.
+$token = bin2hex(random_bytes(32));
+$tokenHash = hash('sha256', $token);
+$auth = 'Bearer ' . $token;
+$publishedBefore = $core->read('published.json');
+$draftBefore = $core->read('draft.json');
+[$status, $ignored] = $core->syncDraftRequest('GET', true, $auth, '');
+verifyEditor($status === 503, 'sync disabled without configured token hash');
+[$status, $ignored] = $core->syncDraftRequest('GET', false, $auth, $tokenHash);
+verifyEditor($status === 403, 'sync requires HTTPS');
+[$status, $ignored] = $core->syncDraftRequest('GET', true, 'Bearer invalid', $tokenHash);
+verifyEditor($status === 401, 'sync requires exact bearer secret');
+[$status, $snapshot] = $core->syncDraftRequest('GET', true, $auth, $tokenHash);
+verifyEditor($status === 200 && $snapshot['mode'] === 'price_draft' &&
+    !isset($snapshot['rows'][0]['historical_source']), 'sync omits private evidence');
+$patch = ['expected_revision' => $snapshot['revision'], 'operation' => 'update_price',
+    'collection' => 'products', 'id' => 'sku-a', 'outlet' => 'RI-01',
+    'maloprodajna_cijena' => '13,99'];
+[$status, $changed] = $core->syncDraftRequest('POST', true, $auth, $tokenHash, json_encode($patch));
+verifyEditor($status === 200 && $changed['published'] === false, 'sync updates private price only');
+$draftBefore['products'][0]['maloprodajna_cijena'] = '13,99';
+verifyEditor($core->read('draft.json') === $draftBefore &&
+    $core->read('published.json') === $publishedBefore, 'sync preserves history and other records');
+[$status, $ignored] = $core->syncDraftRequest('POST', true, $auth, $tokenHash, json_encode($patch));
+verifyEditor($status === 409, 'stale sync cannot overwrite newer draft');
+$patch['expected_revision'] = $changed['revision'];
+$patch['historical_verified'] = true;
+[$status, $ignored] = $core->syncDraftRequest('POST', true, $auth, $tokenHash, json_encode($patch));
+verifyEditor($status === 400 && $core->read('draft.json') === $draftBefore, 'sync rejects evidence injection');
+// Real shared exemption form and handler; no publication side effects.
+$state = $core->exemptionAssessmentStatus('products', 'sku-a', 'RI-01', 'display');
+$initialRegister = $core->exemptionRegister();
+$html = AdminCatalog::renderExemptions($core, '?tab=iznimke', '<input name="_csrf" value="test-token">',
+    ['collection' => 'products', 'id' => 'sku-a', 'outlet' => 'RI-01']);
+verifyEditor(str_contains($html, 'Isticanje bazne cijene (1583)') && str_contains($html, 'Objava cjenika (1584)') &&
+    str_contains($html, 'test-token') && str_contains($html, 'record_exemption'), 'Two separate private review forms');
+$post = ['collection' => 'products', 'id' => 'sku-a', 'outlet' => 'RI-01', 'obligation' => 'display',
+    'row_revision' => $state['row_revision'], 'register_head' => $state['register_head'], 'reason' => 'none',
+    'evidence' => 'Provjera <script>alert(1)</script>', 'legal_act' => '',
+    'facts' => ['consumer_offer' => 'yes', 'merchant_website' => 'yes']];
+$event = AdminCatalog::recordExemption($core, $post, 'fixture-admin');
+verifyEditor($event['assessment']['status'] === 'required' && $core->read('published.json') === $publishedBefore,
+    'Recording an assessment never changes the public catalog');
+$html = AdminCatalog::renderExemptions($core, '?tab=iznimke', '', $post);
+verifyEditor(str_contains($html, '&lt;script&gt;') && !str_contains($html, '<script>'), 'Private evidence escaped');
+$checkpoint = $core->exemptionCheckpoint();
+$state = $core->exemptionAssessmentStatus('products', 'sku-a', 'RI-01', 'publication');
+$post['obligation'] = 'publication';
+$post['register_head'] = $state['register_head'];
+AdminCatalog::recordExemption($core, $post, 'fixture-admin');
+verifyEditor($core->verifyExemptionCheckpoint($checkpoint)['current_sequence'] === 2, 'Trusted prefix survives valid append');
+$latestRegister = $core->exemptionRegister();
+$core->write('legal-exemptions.json', $initialRegister);
+$blocked = false;
+try { $core->verifyExemptionCheckpoint($checkpoint); } catch (RuntimeException $ignored) { $blocked = true; }
+verifyEditor($blocked, 'A valid but older register is rejected by an external checkpoint');
+$core->write('legal-exemptions.json', $latestRegister);
 function removeEditorTest(string $folder): void {
     foreach (scandir($folder) ?: [] as $entry) {
         if ($entry === '.' || $entry === '..') continue;

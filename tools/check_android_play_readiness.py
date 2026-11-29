@@ -27,7 +27,22 @@ def number(name: str) -> int:
 
 check(number("targetSdk") >= 36, "Google Play targetSdk must be at least 36")
 check(number("minSdk") >= 24, "Play-protected package must use minSdk >= 24")
-check(number("compileSdk") >= number("targetSdk"), "compileSdk must not be below targetSdk")
+# AGP supports a released SDK with a minor API level. Validate both the
+# DSL and the real SDK package installed by the two Android CI jobs.
+compile_major = number("compileSdk")
+compile_minor = 0
+if compile_major < 0:
+    expanded = re.search(
+        r"\bcompileSdk\s*\{\s*version\s*=\s*release\((\d+)\)\s*\{\s*minorApiLevel\s*=\s*(\d+)\s*\}\s*\}",
+        gradle,
+    )
+    if expanded:
+        compile_major, compile_minor = map(int, expanded.groups())
+check(compile_major >= number("targetSdk"), "compileSdk must not be below targetSdk")
+check((compile_major, compile_minor) >= (37, 1),
+      "Compose 1.13 requires compileSdk 37.1 or later")
+check(ci.count(f'platforms;android-{compile_major}.{compile_minor}') >= 2,
+      "Both Android build jobs must install the selected minor SDK")
 # Version is governed by the same-commit unified release contract, not a stale pinned test.
 version_match = re.search(r'\bversionName\s*=\s*"([0-9]+\.[0-9]+\.[0-9]+)"', gradle)
 version_name = version_match.group(1) if version_match else ""

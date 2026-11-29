@@ -34,7 +34,8 @@ final class Bazna extends CMSPlugin implements SubscriberInterface
         $dashboard = $admin && $app->input->getCmd('bazna', '') === 'dashboard';
         if (!$dashboard && ($admin || !str_starts_with($path, '/bazna/'))) return;
         $method = strtoupper((string) ($_SERVER['REQUEST_METHOD'] ?? 'GET'));
-        if (!$dashboard && $method !== 'GET') {
+        if (!$dashboard && $method !== 'GET' &&
+            !($path === '/bazna/v1/sync/draft' && $method === 'POST')) {
             http_response_code(405);
             $app->close();
         }
@@ -57,7 +58,16 @@ final class Bazna extends CMSPlugin implements SubscriberInterface
             }
             header('X-Content-Type-Options: nosniff');
             header('Cache-Control: no-store');
-            if ($path === '/bazna/v1/cjenici') {
+            if ($path === '/bazna/v1/sync/draft') {
+                $body = $method === 'POST' ? file_get_contents('php://input', false, null, 0, 16385) : '';
+                [$status, $result] = $core->syncDraftRequest($method,
+                    ($_SERVER['HTTPS'] ?? '') === 'on',
+                    (string) ($_SERVER['HTTP_AUTHORIZATION'] ?? ''),
+                    (string) getenv('BAZNA_JOOMLA_SYNC_TOKEN_SHA256'), is_string($body) ? $body : '');
+                http_response_code($status);
+                header('Cache-Control: private, no-store, max-age=0');
+                $this->json($result);
+            } elseif ($path === '/bazna/v1/cjenici') {
                 $this->json($core->discovery('joomla'));
             } elseif ($path === '/bazna/v1/usluge-na-upit') {
                 $this->json($core->onRequestServices(
@@ -68,10 +78,10 @@ final class Bazna extends CMSPlugin implements SubscriberInterface
                 $this->json($core->archives());
             } elseif (preg_match('#^/bazna/v1/sluzbeni/(proizvodi|usluge)/(csv|xml)$#D', $path, $m)) {
                 $outlet = (string) $app->input->getString('oznaka', '');
-                $filename = $core->officialFilename($m[1], $m[2], $outlet);
+                $publication = $core->officialPublication($m[1], $m[2], $outlet);
                 header('Content-Type: ' . ($m[2] === 'csv' ? 'text/csv' : 'application/xml') . '; charset=utf-8');
-                header('Content-Disposition: inline; filename="' . $filename . '"');
-                echo $m[2] === 'csv' ? $core->officialCsv($m[1], $outlet) : $core->officialXml($m[1], $outlet);
+                header('Content-Disposition: inline; filename="' . $publication['filename'] . '"');
+                echo $publication['body'];
                         } elseif (preg_match('#^/bazna/v1/cjenici/(proizvodi|usluge)/(csv|xml)$#D', $path, $m)) {
                 $outlet = (string) $app->input->getString('oznaka', '');
                 header('Content-Type: ' . ($m[2] === 'csv' ? 'text/csv' : 'application/xml') . '; charset=utf-8');
@@ -118,17 +128,24 @@ final class Bazna extends CMSPlugin implements SubscriberInterface
                 return;
             }
             $action = $app->input->post->getCmd('action');
-            if (in_array($action, ['save', 'publish', 'save_item', 'delete_item'], true)) {
-                if ($action === 'save') {
+            if (in_array($action, ['save', 'publish', 'save_item', 'delete_item', 'record_exemption'], true)) {
+                if ($action === 'record_exemption') {
+                    AdminCatalog::recordExemption($core, $_POST, 'Joomla administrator #' . (int) $app->getIdentity()->id);
+                    $status = 'Procjena je spremljena u privatni registar. Javni cjenik nije izmijenjen.';
+                } elseif ($action === 'save') {
                     $raw = $app->input->post->get('catalog', '', 'raw');
                     if (!is_string($raw) || strlen($raw) > 6 * 1024 * 1024) throw new \InvalidArgumentException('Neispravan katalog.');
                     $catalog = json_decode($raw, true, 40, JSON_THROW_ON_ERROR);
                     if (!is_array($catalog)) throw new \InvalidArgumentException('Neispravan JSON.');
-                    $core->saveDraft($catalog);
+                    $core->saveDraft($catalog, $app->input->post->getString('expected_revision', ''));
                     $status = 'Nacrt je spremljen.';
                 } elseif ($action === 'publish') {
-                    $core->publish();
-                    $status = 'Cjenik je objavljen.';
+                    try {
+                        $core->publish(true, true);
+                        $status = 'Cjenik je objavljen.';
+                    } catch (\RuntimeException $error) {
+                        $status = 'Objava nije izvršena. Nacrt i prethodni cjenik ostaju sačuvani. Provjerite obvezne podatke, dokaze i identifikaciju trgovca.';
+                    }
                 } else {
                     if ($action === 'delete_item' &&
                         (string) ($_POST['delete_confirm'] ?? '') !== '1') {
@@ -158,7 +175,7 @@ final class Bazna extends CMSPlugin implements SubscriberInterface
         $links = ['pregled' => 'Pregled', 'proizvodi' => 'Proizvodi',
             'usluge' => 'Usluge', 'na-upit' => 'Cijena na upit', 'poslovnice' => 'Poslovnice',
             'uvoz-izvoz' => 'Uvoz/Izvoz', 'javni-cjenici' => 'Javni cjenici',
-            'arhiva' => 'Arhiva', 'postavke' => 'Postavke'];
+            'arhiva' => 'Arhiva', 'iznimke' => 'Zakonske iznimke', 'postavke' => 'Postavke'];
         if (!isset($links[$tab])) $tab = 'pregled';
         header('Content-Type: text/html; charset=utf-8');
         echo '<!doctype html><html lang="hr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">';
@@ -177,11 +194,16 @@ final class Bazna extends CMSPlugin implements SubscriberInterface
                 \Joomla\CMS\HTML\HTMLHelper::_('form.token'),
                 $app->input->getInt('page', 1)
             );
+        } elseif ($tab === 'iznimke') {
+            header('Cache-Control: private, no-store, max-age=0');
+            echo AdminCatalog::renderExemptions($core, '?bazna=dashboard&tab=iznimke',
+                \Joomla\CMS\HTML\HTMLHelper::_('form.token'), $_GET);
         } elseif ($tab === 'uvoz-izvoz') {
             $json = json_encode(array_intersect_key($draft, array_flip(['products','services','outlets','on_request'])),
                 JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
             echo '<h2>Uvoz i izvoz JSON kataloga</h2><p>Za pojedinačne izmjene koristite kartice Proizvodi, Usluge i Poslovnice.</p><form method="post">';
             echo \Joomla\CMS\HTML\HTMLHelper::_('form.token');
+            echo '<input type="hidden" name="expected_revision" value="' . Core::esc(Core::draftRevision($draft)) . '">';
             echo '<input type="hidden" name="action" value="save"><textarea class="bazna-editor" name="catalog">' . Core::esc((string) $json) . '</textarea>';
             echo '<button type="submit">Spremi nacrt</button></form>';
         } elseif ($tab === 'javni-cjenici') {

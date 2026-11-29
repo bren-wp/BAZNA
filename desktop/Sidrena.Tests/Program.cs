@@ -331,6 +331,42 @@ try
     Expect(snapshot.Legal?.ConsumerLawRevision=="NN-59-2026" &&
            snapshot.Legal?.UnitPriceRuleRevision=="NN-105-2026",
         "Published legal source revisions are synchronized with WordPress");
+    var generationPayload=System.Text.Json.Nodes.JsonNode.Parse(restJson)!.AsObject();
+    generationPayload["publication_revision"]=new string('a',64);
+    Expect(OfficialPluginDiscovery.Parse(System.Text.Encoding.UTF8.GetBytes(generationPayload.ToJsonString()),endpoint)
+        .PublicationRevision==new string('a',64),"Public generation token is preserved");
+    generationPayload["publication_revision"]="invalid";
+    MustThrowType<InvalidDataException>(()=>OfficialPluginDiscovery.Parse(
+        System.Text.Encoding.UTF8.GetBytes(generationPayload.ToJsonString()),endpoint));
+    var sharedDraftJson=System.Text.Json.JsonSerializer.Serialize(new {
+        schema=1, mode="price_draft", revision=new string('a',64),
+        rows=new[]{new {id="sku-a",collection="products",outlet="RI-01",naziv="Proizvod",
+            sku="SKU",maloprodajna_cijena="12,50"}}});
+    var sharedDraft=AuthenticatedDraftSync.Parse(System.Text.Encoding.UTF8.GetBytes(sharedDraftJson),true);
+    Expect(sharedDraft.Rows.Single().Kind=="products" && sharedDraft.Rows.Single().Outlet=="RI-01",
+        "Shared CMS private draft uses stable collection and outlet identity");
+    Expect(AuthenticatedDraftSync.Endpoint("https://sidrena.example.hr/trgovina",true).AbsolutePath==
+        "/trgovina/bazna/v1/sync/draft","Shared CMS private endpoint is explicitly selected");
+    MustThrowType<InvalidDataException>(()=>AuthenticatedDraftSync.Parse(
+        System.Text.Encoding.UTF8.GetBytes(sharedDraftJson)));
+    var discoveryCandidates=OfficialPluginDiscovery.Endpoints("https://sidrena.example.hr/trgovina");
+    Expect(discoveryCandidates.Any(x=>x.AbsolutePath.EndsWith("/bazna/v1/cjenici")) &&
+           discoveryCandidates.Any(x=>x.AbsolutePath.EndsWith("/apps/bazna/v1/cjenici")) &&
+           discoveryCandidates.All(x=>x.Host=="sidrena.example.hr" && x.Scheme=="https"),
+        "All CMS discovery candidates retain the trusted HTTPS origin");
+    foreach(var platform in new[]{"wordpress","web","joomla","drupal","shopify"})
+    {
+        var payload=System.Text.Json.Nodes.JsonNode.Parse(restJson)!.AsObject();
+        payload["platform"]=platform;
+        foreach(var item in payload["feeds"]!.AsObject())
+            item.Value!.AsObject().Remove("xml");
+        foreach(var outlet in payload["outlets"]!.AsArray())
+            foreach(var item in outlet!["feeds"]!.AsObject())
+                item.Value!.AsObject().Remove("xml");
+        var parsed=OfficialPluginDiscovery.Parse(System.Text.Encoding.UTF8.GetBytes(payload.ToJsonString()),endpoint);
+        Expect(parsed.Platform==platform && parsed.Feeds.Count==2 && parsed.Outlets[0].Feeds.Count==2,
+            "Legacy CSV-only discovery accepted for "+platform);
+    }
     var unknownApi=restJson.Replace("\"api_version\":1", "\"api_version\":2");
     MustThrowType<InvalidDataException>(()=>OfficialPluginDiscovery.Parse(
         System.Text.Encoding.UTF8.GetBytes(unknownApi),endpoint));

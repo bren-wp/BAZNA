@@ -4,3 +4,10 @@ bazna.admin:
   route_name: bazna.admin
   parent: system.admin_config_services
   weight: 10
+
+bazna.commerce_import:
+  title: 'Uvoz iz Drupal Commercea'
+  description: 'Uvoz potvrđenih aktualnih cijena u privatni nacrt'
+  route_name: bazna.commerce_import
+  parent: bazna.admin
+  weight: 5

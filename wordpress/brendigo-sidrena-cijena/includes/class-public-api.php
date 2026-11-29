@@ -182,6 +182,19 @@ final class Brendigo_Sidrena_Cijena_Public_API {
 				break;
 			}
 		}
+		// Additive public generation token. Include the official sequence of
+		// every outlet, not merely the second-resolution publication timestamp.
+		// This is a change detector, not an atomic publication guarantee.
+		$sequences = array();
+		foreach ( $official_history as $key => $entry ) {
+			if ( is_array( $entry ) ) {
+				$sequences[ $key ] = array( (int) ( $entry['sequence'] ?? 0 ), (int) ( $entry['published_at'] ?? 0 ) );
+			}
+		}
+		ksort( $sequences );
+		$out['publication_revision'] = ! empty( $out['published_at'] )
+			? hash( 'sha256', wp_json_encode( array( $out['published_at'], $sequences ) ) )
+			: null;
 		// Optional, backwards-compatible status: old clients still use feeds[*].csv.
 		$out['publication'] = array(
 			'csv_ready' => $out['feeds']['proizvodi']['available_csv'] && $out['feeds']['usluge']['available_csv'],

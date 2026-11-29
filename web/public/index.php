@@ -45,6 +45,15 @@ try {
 
     // This module is embedded by the Joomla adapter as well as standalone.
     $method = strtoupper((string) ($_SERVER['REQUEST_METHOD'] ?? 'GET'));
+    if ($path === '/bazna/v1/sync/draft') {
+        $body = $method === 'POST' ? file_get_contents('php://input', false, null, 0, 16385) : '';
+        [$status, $result] = $core->syncDraftRequest($method,
+            ($_SERVER['HTTPS'] ?? '') === 'on',
+            (string) ($_SERVER['HTTP_AUTHORIZATION'] ?? ''),
+            (string) getenv('BAZNA_SYNC_TOKEN_SHA256'), is_string($body) ? $body : '');
+        header('Cache-Control: private, no-store, max-age=0');
+        bazna_json($status, $result);
+    }
     if ($method === 'GET' && $path === '/bazna/v1/cjenici') {
         bazna_json(200, $core->discovery('web'));
     }
@@ -67,10 +76,10 @@ try {
     // Public URL remains stable across each verified publication.
     if ($method === 'GET' && preg_match('#^/bazna/v1/sluzbeni/(proizvodi|usluge)/(csv|xml)$#D', $path, $parts)) {
         $outlet = (string) ($_GET['oznaka'] ?? '');
-        $filename = $core->officialFilename($parts[1], $parts[2], $outlet);
+        $publication = $core->officialPublication($parts[1], $parts[2], $outlet);
         header('Content-Type: ' . ($parts[2] === 'csv' ? 'text/csv' : 'application/xml') . '; charset=utf-8');
-        header('Content-Disposition: inline; filename="' . $filename . '"');
-        echo $parts[2] === 'csv' ? $core->officialCsv($parts[1], $outlet) : $core->officialXml($parts[1], $outlet);
+        header('Content-Disposition: inline; filename="' . $publication['filename'] . '"');
+        echo $publication['body'];
         exit;
     }
     if ($method === 'GET' && preg_match('#^/bazna/v1/cjenici/(proizvodi|usluge)/(csv|xml)$#D', $path, $parts)) {
@@ -132,13 +141,16 @@ try {
                 session_regenerate_id(true);
                 $message = 'Odjavljeni ste.';
             } elseif (($_SESSION['admin'] ?? false) &&
-                in_array($action, ['save', 'publish', 'save_item', 'delete_item'], true)) {
-                if ($action === 'save') {
+                in_array($action, ['save', 'publish', 'save_item', 'delete_item', 'record_exemption'], true)) {
+                if ($action === 'record_exemption') {
+                    AdminCatalog::recordExemption($core, $_POST, 'Web administrator (zajednički račun)');
+                    $message = 'Procjena je spremljena u privatni registar. Javni cjenik nije izmijenjen.';
+                } elseif ($action === 'save') {
                     $raw = (string) ($_POST['catalog'] ?? '');
                     if (strlen($raw) > 6 * 1024 * 1024) bazna_fail(413, 'Katalog je prevelik.');
                     $payload = json_decode($raw, true, 40, JSON_THROW_ON_ERROR);
                     if (!is_array($payload)) bazna_fail(400, 'Neispravan JSON katalog.');
-                    $core->saveDraft($payload);
+                    $core->saveDraft($payload, (string) ($_POST['expected_revision'] ?? ''));
                     $message = 'Nacrt kataloga je spremljen.';
                     if (getenv('BAZNA_AUTO_PUBLISH_VERIFIED') === '1') {
                         try {
@@ -150,8 +162,12 @@ try {
                         }
                     }
                 } elseif ($action === 'publish') {
-                    $core->publish();
-                    $message = 'Javni cjenici i arhiva su ažurirani.';
+                    try {
+                        $core->publish(true, true);
+                        $message = 'Javni cjenici i arhiva su ažurirani.';
+                    } catch (\RuntimeException $error) {
+                        $message = 'Objava nije izvršena. Nacrt i prethodni cjenik ostaju sačuvani. Provjerite obvezne podatke, dokaze i identifikaciju trgovca.';
+                    }
                 } else {
                     $collection = (string) ($_POST['collection'] ?? '');
                     $index = AdminCatalog::indexFromPost($_POST);

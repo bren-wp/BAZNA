@@ -14,7 +14,7 @@ class PlatformDiscoveryTest {
         assertEquals("https://primjer.hr/bazna/v1/cjenici", result[4].toASCIIString())
     }
 
-    @Test fun standaloneAndJoomlaShareOwnPublicBAZNAEndpoint() {
+    @Test fun standaloneJoomlaAndDrupalShareOwnPublicBAZNAEndpoint() {
         val result = platformDiscoveryCandidates(SiteUrl.parse("https://primjer.hr/podmapa"))
         assertEquals("https://primjer.hr/podmapa/bazna/v1/cjenici", result[4].toASCIIString())
         assertTrue(result.all { it.scheme == "https" && it.host == "primjer.hr" })

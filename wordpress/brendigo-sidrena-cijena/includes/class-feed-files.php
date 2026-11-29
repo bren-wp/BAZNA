@@ -616,6 +616,21 @@ class Brendigo_Sidrena_Cijena_Feed_Files {
 		$holds = get_option( 'bazna_official_retention_holds', array() );
 		$holds = is_array( $holds ) ? $holds : array();
 		$original_holds = $holds;
+		// A quiet outlet may keep the same valid price list for months.
+		// Its current named export is not an expired archive. Protect every
+		// active outlet generation so a later replacement can retain it.
+		$active = array();
+		$publications = get_option( 'bazna_official_publications', array() );
+		foreach ( is_array( $publications ) ? $publications : array() as $publication ) {
+			if ( ! is_array( $publication ) || ! isset( $publication['snapshot_files'] ) || ! is_array( $publication['snapshot_files'] ) ) {
+				continue;
+			}
+			foreach ( $publication['snapshot_files'] as $name ) {
+				if ( is_string( $name ) && self::official_snapshot_name_is_valid( $name ) ) {
+					$active[ $name ] = true;
+				}
+			}
+		}
 		$now = time();
 		foreach ( $holds as $name => $until ) {
 			if ( (int) $until <= $now ) {
@@ -629,7 +644,7 @@ class Brendigo_Sidrena_Cijena_Feed_Files {
 			}
 			$date = DateTimeImmutable::createFromFormat( '!Ymd_Hi', $m[1] . '_' . $m[2], new DateTimeZone( 'Europe/Zagreb' ) );
 			if ( $date && $date->getTimestamp() < $now - 31 * DAY_IN_SECONDS &&
-				! isset( $holds[ $name ] ) ) {
+				! isset( $holds[ $name ] ) && ! isset( $active[ $name ] ) ) {
 				Brendigo_Sidrena_Cijena_Filesystem::delete( trailingslashit( $dir ) . $name );
 			}
 		}

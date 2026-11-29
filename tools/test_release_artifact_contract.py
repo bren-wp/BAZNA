@@ -45,6 +45,8 @@ wp_readme = read("wordpress/brendigo-sidrena-cijena/readme.txt")
 web_core = read("web/src/Core.php")
 joomla_manifest = ET.fromstring(read("joomla/plg_system_bazna/bazna.xml"))
 packager = read("tools/package_platforms.py")
+drupal_info = read("drupal/bazna/bazna.info.yml")
+wp_deploy = read(".github/workflows/deploy-wordpress-org.yml")
 
 android_match = re.search(r'versionName\s*=\s*"([^"]+)"', android_gradle)
 wp_match = re.search(r"^ \* Version: ([0-9.]+)\s*$", wp_php, re.MULTILINE)
@@ -62,6 +64,9 @@ require(f"ANDROID_VERSION: '{android_version}'" in release_ci and
         "Release version variables must match the actual source")
 require(f"Stable tag: {wp_version}" in wp_readme,
         "WordPress stable tag does not match release version")
+require(f"version: '{web_version}'" in drupal_info, "Drupal package version differs from shared Core")
+require("isDraft or .isPrerelease" in wp_deploy, "Official WordPress deployment must reject draft and candidate releases")
+require((ROOT / "joomla/plg_system_bazna/LICENSE").is_file() and (ROOT / "drupal/bazna/LICENSE.txt").is_file(), "CMS packages require GPL license notices")
 require(web_version == joomla_manifest.findtext("version"),
         "Shared Web core and Joomla manifest versions differ")
 require(f"WEB_JOOMLA_SHOPIFY_VERSION: '{web_version}'" in release_ci,

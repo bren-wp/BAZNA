@@ -17,7 +17,7 @@ object CatalogDiscovery {
         }
         // Optional for legacy WordPress; BAZNA platform adapters declare this.
         val platform = json.optString("platform", "wordpress").ifBlank { "wordpress" }
-        require(platform in setOf("wordpress", "web", "joomla", "shopify")) {
+        require(platform in setOf("wordpress", "web", "joomla", "drupal", "shopify")) {
             "Nepoznata BAZNA platforma."
         }
         // Optional for older plugins, mandatory to validate when supplied:
@@ -38,7 +38,7 @@ object CatalogDiscovery {
                 val endpoint = connection.optString("rest_endpoint")
                 if (endpoint.isNotBlank()) site.approved(endpoint)
             }
-            else -> throw IllegalArgumentException("Nevaljan opis WordPress povezivanja.")
+            else -> throw IllegalArgumentException("Nevaljan opis povezivanja s BAZNA platformom.")
         }
 
         val sources = json.optJSONObject("feeds")
@@ -144,6 +144,14 @@ object CatalogDiscovery {
             (certified is Boolean && !certified)
         ) { "Status pravne usklađenosti nije pouzdan." }
 
+        val publicationRevision = when (val value = json.opt("publication_revision")) {
+            null, JSONObject.NULL -> null
+            is String -> value.also {
+                require(Regex("[a-f0-9]{64}").matches(it)) { "Nevaljana verzija javne objave." }
+            }
+            else -> throw IllegalArgumentException("Nevaljana verzija javne objave.")
+        }
+
         return CatalogIndex(
             publishedAt = json.optString("published_at").ifBlank { null },
             publicPage = publicPage("cjenik"),
@@ -159,6 +167,7 @@ object CatalogDiscovery {
             allOutletsCsvReady = allOutletsReady,
             platform = platform,
             onRequestUrl = onRequestUrl,
+            publicationRevision = publicationRevision,
         )
     }
 }

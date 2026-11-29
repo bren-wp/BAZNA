@@ -6,6 +6,7 @@ on:
       - 'android/**'
       - 'tools/audit_android.py'
       - 'tools/run_android_responsive.sh'
+      - 'tools/run_gradle_with_rate_limit_retry.sh'
       - '.github/workflows/android-ci.yml'
   push:
     branches: [main]
@@ -34,24 +35,24 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
-      - name: Install Android SDK 37.0 from hosted runner command-line tools
+      - name: Install Android SDK 37.1 from hosted runner command-line tools
         shell: bash
         run: |
           set -euo pipefail
           manager=$(find "$ANDROID_HOME/cmdline-tools" -type f -name sdkmanager | sort -V | tail -n 1)
           test -x "$manager"
           yes | "$manager" --licenses >/dev/null || true
-          "$manager" --install "platforms;android-37.0" "build-tools;36.0.0"
-          test -d "$ANDROID_HOME/platforms/android-37.0"
+          "$manager" --install "platforms;android-37.1" "build-tools;36.0.0"
+          test -d "$ANDROID_HOME/platforms/android-37.1"
       - uses: gradle/actions/setup-gradle@v6
         with:
-          gradle-version: '9.6.0'
+          gradle-version: '9.9.3'
       - name: Android source/dead-code and security scan
         run: |
           python3 ../tools/audit_android.py
           python3 ../tools/check_android_play_readiness.py
       - name: Unit tests, lint, installable debug APK, release AAB
-        run: gradle --no-daemon --stacktrace :app:testDebugUnitTest :app:lintDebug :app:assembleDebug :app:bundleRelease
+        run: bash ../tools/run_gradle_with_rate_limit_retry.sh --no-daemon --stacktrace :app:testDebugUnitTest :app:lintDebug :app:assembleDebug :app:bundleRelease
       - name: Verify generated app identity and release version
         run: |
           set -euo pipefail
@@ -60,8 +61,8 @@ jobs:
           package_line=$("$aapt" dump badging app/build/outputs/apk/debug/app-debug.apk | head -n 1)
           echo "$package_line"
           [[ "$package_line" == *"name='com.brendigo.bazna'"* ]]
-          [[ "$package_line" == *"versionCode='28'"* ]]
-          [[ "$package_line" == *"versionName='1.5.25'"* ]]
+          [[ "$package_line" == *"versionCode='29'"* ]]
+          [[ "$package_line" == *"versionName='1.5.26'"* ]]
       - name: Verify built artifacts and hash
         run: |
           set -euo pipefail
@@ -94,19 +95,19 @@ jobs:
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
-      - name: Install Android SDK 37.0 for app compilation
+      - name: Install Android SDK 37.1 for app compilation
         shell: bash
         run: |
           set -euo pipefail
           manager=$(find "$ANDROID_HOME/cmdline-tools" -type f -name sdkmanager | sort -V | tail -n 1)
           yes | "$manager" --licenses >/dev/null || true
-          "$manager" --install "platforms;android-37.0" "build-tools;36.0.0"
+          "$manager" --install "platforms;android-37.1" "build-tools;36.0.0"
       - uses: gradle/actions/setup-gradle@v6
         with:
-          gradle-version: '9.6.0'
+          gradle-version: '9.9.3'
       - name: Build real device instrumentation APK
         working-directory: android
-        run: gradle --no-daemon :app:assembleDebug :app:assembleDebugAndroidTest
+        run: bash ../tools/run_gradle_with_rate_limit_retry.sh --no-daemon :app:assembleDebug :app:assembleDebugAndroidTest
       - name: Exercise all twelve Compose screens and capture per-size screenshots
         uses: reactivecircus/android-emulator-runner@v2
         with:

@@ -48,6 +48,7 @@ class AboutScreenPresentationTest {
             "wordpress" to "WordPress",
             "web" to "Web PHP",
             "joomla" to "Joomla",
+            "drupal" to "Drupal",
             "shopify" to "Shopify",
         )
         for ((platform, expected) in names) {

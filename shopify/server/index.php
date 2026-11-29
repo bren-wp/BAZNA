@@ -13,6 +13,8 @@ use Brendigo\Bazna\Shopify\WebhookHandler;
 require_once dirname(__DIR__, 2) . '/web/src/Core.php';
 require_once __DIR__ . '/ProxySignature.php';
 require_once __DIR__ . '/WebhookHandler.php';
+require_once __DIR__ . '/TenantConfiguration.php';
+use Brendigo\Bazna\Shopify\TenantConfiguration;
 header('X-Content-Type-Options: nosniff');
 header('Cache-Control: no-store, max-age=0, must-revalidate');
 header('Referrer-Policy: no-referrer');
@@ -48,7 +50,11 @@ try {
     }
     // No user-provided directory name: derive a fixed per-tenant identifier
     // from the validated, signed and locally authorized shop identity.
-    $core = new Core(rtrim($folder, '/') . '/shop-' . hash('sha256', $shop), 'https://' . $shop . '/apps');
+    $tenantLock = WebhookHandler::tenantLock($folder, $shop);
+    $directory = rtrim($folder, '/') . '/' . WebhookHandler::tenantId($shop);
+    $allowed = (string) getenv('BAZNA_SHOPIFY_ALLOWED_SHOPS');
+    $core = new Core($directory, 'https://' . $shop . '/apps',
+        TenantConfiguration::load($directory, $shop, $allowed));
     $core->ensurePrivate();
     $prefix = (string) (getenv('BAZNA_SHOPIFY_BACKEND_PATH') ?: '/shopify/proxy');
     $path = rawurldecode((string) parse_url((string) ($_SERVER['REQUEST_URI'] ?? ''), PHP_URL_PATH));
@@ -70,10 +76,10 @@ try {
     }
     if (preg_match('#^/v1/sluzbeni/(proizvodi|usluge)/(csv|xml)$#D', $tail, $match)) {
         $outlet = (string) ($_GET['oznaka'] ?? '');
-        $filename = $core->officialFilename($match[1], $match[2], $outlet);
+        $publication = $core->officialPublication($match[1], $match[2], $outlet);
         header('Content-Type: ' . ($match[2] === 'csv' ? 'text/csv' : 'application/xml') . '; charset=utf-8');
-        header('Content-Disposition: inline; filename="' . $filename . '"');
-        echo $match[2] === 'csv' ? $core->officialCsv($match[1], $outlet) : $core->officialXml($match[1], $outlet);
+        header('Content-Disposition: inline; filename="' . $publication['filename'] . '"');
+        echo $publication['body'];
         exit;
     }
     if (preg_match('#^/v1/cjenici/(proizvodi|usluge)/(csv|xml)$#D', $tail, $match)) {
@@ -91,6 +97,13 @@ try {
     if (preg_match('#^/v1/arhiva/([0-9]{14}-[a-f0-9]{12})/(proizvodi|usluge)/csv$#D', $tail, $match)) {
         header('Content-Type: text/csv; charset=utf-8');
         echo $core->archiveCsv($match[1], $match[2], (string) ($_GET['oznaka'] ?? '')); exit;
+    }
+    if ($tail === '/arhiva') {
+        $html = $core->publicArchiveHtml();
+        header('Content-Type: text/html; charset=utf-8');
+        header("Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'");
+        echo $html;
+        exit;
     }
     if ($tail === '/cjenik') {
         header('Content-Type: text/html; charset=utf-8');

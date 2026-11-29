@@ -5,6 +5,10 @@ if (PHP_SAPI !== 'cli') { http_response_code(404); exit; }
 
 require_once dirname(__DIR__) . '/server/ProxySignature.php';
 require_once dirname(__DIR__) . '/server/WebhookHandler.php';
+require_once dirname(__DIR__) . '/server/TenantConfiguration.php';
+require_once dirname(__DIR__, 2) . '/web/src/Core.php';
+use Brendigo\Bazna\Shopify\TenantConfiguration;
+use Brendigo\Bazna\Core;
 
 use Brendigo\Bazna\Shopify\WebhookHandler;
 
@@ -30,6 +34,28 @@ mkdir($otherTenant, 0700);
 file_put_contents($tenant . '/license.json', '{"encrypted_key":"do-not-disclose"}');
 file_put_contents($tenant . '/published.json', '{"private":"shop_data"}');
 file_put_contents($otherTenant . '/published.json', '{"private":"keep-other-shop"}');
+
+$allowed = $shop . ',' . $other;
+putenv('BAZNA_TRADER_OIB=12345678903');
+expectWebhook(TenantConfiguration::load($tenant, $shop, $allowed) === [],
+    'multi-store does not inherit process-global OIB');
+file_put_contents($tenant . '/tenant-config.json', json_encode(['shop' => $shop, 'BAZNA_TRADER_MB' => '12345678']));
+file_put_contents($otherTenant . '/tenant-config.json', json_encode(['shop' => $other, 'BAZNA_TRADER_MB' => '87654321']));
+$first = new Core($tenant, 'https://' . $shop . '/apps', TenantConfiguration::load($tenant, $shop, $allowed));
+$second = new Core($otherTenant, 'https://' . $other . '/apps', TenantConfiguration::load($otherTenant, $other, $allowed));
+expectWebhook($first->officialIdentity() === '12345678' && $second->officialIdentity() === '87654321',
+    'trader identity belongs to exactly one tenant');
+$rejected = false;
+try { TenantConfiguration::load($tenant, $other, $allowed); } catch (RuntimeException $ignored) { $rejected = true; }
+expectWebhook($rejected, 'tenant profile cannot be reused by other shop');
+$rejected = false;
+try { TenantConfiguration::token($other, $allowed, $shop, str_repeat('x', 32)); }
+catch (RuntimeException $ignored) { $rejected = true; }
+expectWebhook($rejected, 'bound access token cannot be forwarded to another shop');
+$lock = WebhookHandler::tenantLock($private, $shop);
+expectWebhook(is_resource($lock), 'active tenant can acquire shared lifecycle lock');
+fclose($lock);
+putenv('BAZNA_TRADER_OIB');
 
 $send = static function (string $topic, array $data, ?string $sig = null,
     ?string $headerShop = null) use ($secret, $private, $shop): array {
@@ -67,6 +93,9 @@ expectWebhook($status === 400 && $result['code'] === 'missing_shop_identity',
 expectWebhook($status === 200 && $result['code'] === 'shop_revoked',
     'Shopify uninstall tombstone created');
 expectWebhook(WebhookHandler::isRevoked($private, $shop), 'revocation blocks app proxy');
+$rejected = false;
+try { WebhookHandler::tenantLock($private, $shop); } catch (InvalidArgumentException $ignored) { $rejected = true; }
+expectWebhook($rejected, 'revoked tenant cannot acquire operational lock');
 expectWebhook(is_file($tenant . '/published.json'),
     'uninstall keeps data only until later Shopify shop/redact event');
 expectWebhook(!WebhookHandler::isRevoked($private, $other),

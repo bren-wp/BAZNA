@@ -13,7 +13,7 @@ use RuntimeException;
 
 final class Core
 {
-    public const VERSION = '1.1.6';
+    public const VERSION = '1.1.7';
     public const FIELDS = [
         'id', 'naziv', 'vrsta', 'sku', 'marka', 'neto_kolicina', 'ean_barkod', 'jedinica_mjere',
         'cijena_jedinice_mjere', 'maloprodajna_cijena',
@@ -38,7 +38,8 @@ final class Core
     public const KINDS = ['proizvodi', 'usluge'];
     public const REFERENCE_DATES = ['legacy_fmcg' => '2025-05-02', 'general_goods_services' => '2026-09-10'];
 
-    public function __construct(private readonly string $storage, private readonly string $baseUrl)
+    public function __construct(private readonly string $storage, private readonly string $baseUrl,
+        private readonly ?array $traderConfiguration = null)
     {
         if (!preg_match('#^https://[a-z0-9.-]+(?::443)?(?:/[a-zA-Z0-9._~-]+)*/?$#Di', $baseUrl)) {
             throw new InvalidArgumentException('BAZNA_PUBLIC_URL mora biti javna HTTPS adresa bez upita.');
@@ -89,6 +90,11 @@ final class Core
                 throw new InvalidArgumentException('Predugačak ili neispravan podatak: ' . $field);
             }
             $row[$field] = $value;
+        }
+        // The HOK templates express the special-sale flag as DA/NE.
+        // Store explicit negative input as empty; keep real sale descriptions.
+        if (in_array(strtolower($row['naziv_posebnog_oblika']), ['ne', 'no', 'false', '0'], true)) {
+            $row['naziv_posebnog_oblika'] = '';
         }
         if ($row['naziv'] === '' || strlen($row['naziv']) > 240 || $row['maloprodajna_cijena'] === '') {
             throw new InvalidArgumentException('Naziv i aktualna maloprodajna cijena su obvezni.');
@@ -276,6 +282,7 @@ final class Core
             throw new RuntimeException('Nije moguće zaključati BAZNA katalog.');
         }
         try {
+            $this->recoverPublicationLocked();
             return $action();
         } finally {
             flock($handle, LOCK_UN);
@@ -296,12 +303,19 @@ final class Core
             $oldRows = [];
             foreach ($before[$kind] ?? [] as $row) {
                 if (is_array($row) && is_scalar($row['id'] ?? null)) {
-                    $oldRows[(string) $row['id']] = $row;
+                    $key = json_encode([(string) $row['id'], (string) ($row['outlet'] ?? '')], JSON_THROW_ON_ERROR);
+                    // Ambiguous legacy rows cannot carry an old attestation.
+                    $oldRows[$key] = array_key_exists($key, $oldRows) ? false : $row;
                 }
             }
             foreach ($after[$kind] ?? [] as $index => $row) {
                 if (!is_array($row) || !is_scalar($row['id'] ?? null)) continue;
-                $old = $oldRows[(string) $row['id']] ?? null;
+                $key = json_encode([(string) $row['id'], (string) ($row['outlet'] ?? '')], JSON_THROW_ON_ERROR);
+                $old = $oldRows[$key] ?? null;
+                if ($old === false) {
+                    $after[$kind][$index]['historical_verified'] = false;
+                    continue;
+                }
                 // A first documented attestation is permitted while editing
                 // an earlier unverified draft. Only an ALREADY attested
                 // historic value can carry a stale checked flag forward.
@@ -317,10 +331,114 @@ final class Core
         return $after;
     }
 
-    public function saveDraft(array $document): void
+    /** Opaque revision of the exact private draft, not of its public projection. */
+    public static function draftRevision(array $document): string
     {
-        $this->catalogTransaction(function () use ($document): void {
-            $prepared = self::revokeStaleEvidence($this->read('draft.json'), $document);
+        return hash('sha256', json_encode($document,
+            JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR));
+    }
+
+    /**
+     * Full-document writers must carry the revision observed before editing
+     * or remote fetching. Check it under the same lock as the replacement.
+     * The optional argument remains for existing trusted local callers.
+     */
+    public function syncDraftRequest(string $method, bool $https, string $authorization,
+        string $tokenHash, string $body = ''): array
+    {
+        $error = static fn(int $status, string $code): array => [$status, ['error' => $code]];
+        if (!$https) return $error(403, 'https_required');
+        if (!preg_match('/^[a-f0-9]{64}$/D', $tokenHash)) return $error(503, 'sync_disabled');
+        if (!preg_match('/^Bearer ([a-f0-9]{64})$/D', $authorization, $matches) ||
+            !hash_equals($tokenHash, hash('sha256', $matches[1]))) {
+            return $error(401, 'unauthorized');
+        }
+        if (!in_array($method, ['GET', 'POST'], true)) return $error(405, 'method_not_allowed');
+        if (strlen($body) > 16384) return $error(413, 'request_too_large');
+        if ($method === 'GET') {
+            $draft = $this->read('draft.json');
+            $rows = [];
+            $identities = [];
+            foreach (['products', 'services'] as $collection) {
+                foreach ($draft[$collection] ?? [] as $row) {
+                    $id = (string) ($row['id'] ?? '');
+                    $outlet = (string) ($row['outlet'] ?? '');
+                    $key = json_encode([$collection, $id, $outlet], JSON_THROW_ON_ERROR);
+                    if ($id === '' || isset($identities[$key])) {
+                        return $error(409, 'ambiguous_identity');
+                    }
+                    $identities[$key] = true;
+                    $rows[] = ['id' => $id, 'collection' => $collection,
+                        'outlet' => $outlet, 'naziv' => (string) $row['naziv'],
+                        'sku' => (string) ($row['sku'] ?? ''),
+                        'maloprodajna_cijena' => (string) $row['maloprodajna_cijena']];
+                    if (count($rows) > 5000) return $error(413, 'catalog_too_large');
+                }
+            }
+            $result = ['schema' => 1, 'mode' => 'price_draft',
+                'revision' => self::draftRevision($draft), 'rows' => $rows];
+            if (strlen(json_encode($result, JSON_THROW_ON_ERROR)) > 1048576) {
+                return $error(413, 'catalog_too_large');
+            }
+            return [200, $result];
+        }
+        try {
+            $input = json_decode($body, true, 12, JSON_THROW_ON_ERROR);
+        } catch (\JsonException $exception) {
+            return $error(400, 'invalid_json');
+        }
+        $keys = ['expected_revision', 'operation', 'collection', 'id', 'outlet', 'maloprodajna_cijena'];
+        if (!is_array($input) || count($input) !== count($keys)) return $error(400, 'invalid_request');
+        foreach ($keys as $key) {
+            if (!isset($input[$key]) || !is_string($input[$key])) return $error(400, 'invalid_request');
+        }
+        if ($input['operation'] !== 'update_price' ||
+            !in_array($input['collection'], ['products', 'services'], true) ||
+            !preg_match('/^[a-f0-9]{64}$/D', $input['expected_revision']) ||
+            $input['id'] === '' || strlen($input['id']) > 800 ||
+            !preg_match('/^[A-Za-z0-9-]{0,64}$/D', $input['outlet']) ||
+            !preg_match('/^\d{1,9}(?:[,.]\d{1,2})?$/D', $input['maloprodajna_cijena'])) {
+            return $error(400, 'invalid_request');
+        }
+        return $this->catalogTransaction(function () use ($input, $error): array {
+            $draft = $this->read('draft.json');
+            $revision = self::draftRevision($draft);
+            if (!hash_equals($revision, $input['expected_revision'])) {
+                return [409, ['error' => 'revision_conflict', 'revision' => $revision]];
+            }
+            $collection = $input['collection'];
+            $matches = [];
+            foreach ($draft[$collection] ?? [] as $index => $row) {
+                if ((string) ($row['id'] ?? '') === $input['id'] &&
+                    (string) ($row['outlet'] ?? '') === $input['outlet']) $matches[] = $index;
+            }
+            if (count($matches) !== 1) return $error(409, 'ambiguous_or_missing_identity');
+            $index = $matches[0];
+            // Validate the changed row without normalizing unrelated legacy records.
+            $changed = $draft[$collection][$index];
+            $changed['maloprodajna_cijena'] = $input['maloprodajna_cijena'];
+            try {
+                self::validateItem($changed, $collection === 'products' ? 'proizvodi' : 'usluge');
+            } catch (InvalidArgumentException $exception) {
+                return $error(422, 'invalid_existing_row');
+            }
+            $draft[$collection][$index] = $changed;
+            $this->write('draft.json', $draft);
+            return [200, ['ok' => true, 'schema' => 1, 'published' => false,
+                'revision' => self::draftRevision($draft)]];
+        });
+    }
+
+    public function saveDraft(array $document, ?string $expectedRevision = null): void
+    {
+        $this->catalogTransaction(function () use ($document, $expectedRevision): void {
+            $before = $this->read('draft.json');
+            if ($expectedRevision !== null &&
+                (!preg_match('/^[a-f0-9]{64}$/D', $expectedRevision) ||
+                 !hash_equals(self::draftRevision($before), $expectedRevision))) {
+                throw new InvalidArgumentException('Nacrt je izmijenjen u drugoj sesiji. Osvježite podatke prije spremanja.');
+            }
+            $prepared = self::revokeStaleEvidence($before, $document);
             $this->write('draft.json', self::validateCatalog($prepared));
         });
     }
@@ -371,7 +489,9 @@ final class Core
                         (string) ($row[$identity] ?? '')) {
                         throw new InvalidArgumentException('Identifikator postojećeg retka nije moguće mijenjati.');
                     }
-                    $rows[$index] = $row;
+                    // Hidden/non-applicable UI fields remain stored across upgrades.
+                    // An explicitly submitted empty value still clears that field.
+                    $rows[$index] = array_replace($rows[$index], $row);
                 }
             }
             $draft[$collection] = $rows;
@@ -397,6 +517,434 @@ final class Core
      * No website traffic or WP-Cron is needed when a server scheduler invokes
      * bin/publish.php periodically.
      */
+    /** Complete a durable publication intent before another writer proceeds.
+     * Each component remains separately bounded by the legacy JSON size limit.
+     * The marker contains only checksums, never duplicate catalog contents.
+     */
+    /** Operator-only independent, authenticated backup. Destination must
+     * be a new directory outside the live catalog and document root. */
+    public function createIndependentBackup(string $destination, string $key, bool $encrypted = true): void
+    {
+        self::backupKey($key);
+        $this->catalogTransaction(function () use ($destination, $key, $encrypted): void {
+            $target = self::newBackupPath($destination, $this->storage);
+            $temp = $target . '.partial-' . bin2hex(random_bytes(12));
+            if (!mkdir($temp, 0700)) throw new RuntimeException('Nije moguće pripremiti sigurnosnu kopiju.');
+            // Incomplete copies remain clearly named .partial and never
+            // replace an existing verified backup.
+            $files = [];
+            $names = ['draft.json', 'published.json', 'archive.json', 'legal-exemptions.json'];
+            // Never make a verified copy of a corrupt advisory register.
+            $this->exemptionRegister();
+            foreach ($this->read('archive.json')['versions'] ?? [] as $entry) {
+                $id = $entry['id'] ?? '';
+                if (!is_string($id) || !preg_match('/^[0-9]{14}-[a-f0-9]{12}$/D', $id) ||
+                    ($entry['file'] ?? '') !== 'archive-' . $id . '.json') {
+                    throw new RuntimeException('Neispravan indeks arhive.');
+                }
+                $names[] = $entry['file'];
+            }
+            if (count($names) > 10004 || count(array_unique($names)) !== count($names)) {
+                throw new RuntimeException('Prevelik ili dupliciran indeks sigurnosne kopije.');
+            }
+            foreach ($names as $name) {
+                $source = $this->file($name);
+                if (is_link($source)) throw new RuntimeException('Nedopuštena poveznica u pohrani.');
+                if (!is_file($source)) {
+                    if (str_starts_with($name, 'archive-')) throw new RuntimeException('Nedostaje arhivski cjenik.');
+                    continue;
+                }
+                if ($encrypted) {
+                    $plain = self::backupReadJson($source);
+                    $bytes = self::encryptBackupBytes($plain, $key, $this->base(), $name);
+                    self::backupWrite($temp . '/' . $name, $bytes);
+                    $files[$name] = ['size' => strlen($bytes), 'sha256' => hash('sha256', $bytes),
+                        'encrypted' => true];
+                } else {
+                    $files[$name] = self::copyBackupFile($source, $temp . '/' . $name);
+                }
+            }
+            ksort($files, SORT_STRING);
+            $manifest = json_encode(['schema' => $encrypted ? 2 : 1, 'site' => $this->base(), 'created_at' => gmdate('c'),
+                'files' => $files], JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR);
+            self::backupWrite($temp . '/manifest.json', $manifest);
+            self::backupWrite($temp . '/manifest.hmac', hash_hmac('sha256', $manifest, $key));
+            self::verifyIndependentBackup($temp, $key, $this->base());
+            if (file_exists($target) || is_link($target) || !rename($temp, $target)) {
+                throw new RuntimeException('Sigurnosna kopija nije zaključena.');
+            }
+        });
+    }
+
+    private static function backupKey(string $key): void
+    {
+        if (strlen($key) !== 32) throw new InvalidArgumentException('Potreban je zaseban 256-bitni ključ sigurnosne kopije.');
+    }
+
+    private static function newBackupPath(string $path, string $excluded): string
+    {
+        if (!str_starts_with($path, '/') || str_contains($path, '..') || str_ends_with($path, '/') ||
+            !preg_match('/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/D', basename($path))) {
+            throw new InvalidArgumentException('Neispravna odredišna putanja.');
+        }
+        $parent = realpath(dirname($path));
+        if ($parent === false || !is_dir($parent)) throw new RuntimeException('Odredišna mapa ne postoji.');
+        $target = rtrim($parent, '/') . '/' . basename($path);
+        $live = realpath($excluded);
+        $public = realpath((string) ($_SERVER['DOCUMENT_ROOT'] ?? ''));
+        foreach ([$live, $public] as $blocked) {
+            if ($blocked !== false && ($target === $blocked || str_starts_with($target, rtrim($blocked, '/') . '/'))) {
+                throw new RuntimeException('Odredište mora biti izvan izvorne i javne pohrane.');
+            }
+        }
+        if (file_exists($target) || is_link($target)) throw new RuntimeException('Odredište već postoji.');
+        return $target;
+    }
+
+    private static function backupWrite(string $path, string $bytes): void
+    {
+        $stream = fopen($path, 'xb');
+        if ($stream === false) throw new RuntimeException('Neuspjelo spremanje sigurnosne kopije.');
+        try {
+            if (!chmod($path, 0600) || fwrite($stream, $bytes) !== strlen($bytes) ||
+                !fflush($stream) || (function_exists('fsync') && !fsync($stream))) {
+                throw new RuntimeException('Neuspjelo trajno spremanje sigurnosne kopije.');
+            }
+        } finally { fclose($stream); }
+    }
+
+    /** AES-256-GCM with a fresh 96-bit nonce for each file.
+     * Domain separation binds ciphertext to its exact installation and filename.
+     * Manifest authentication retains the schema-1 key contract.
+     */
+    private static function encryptionKey(string $key): string
+    {
+        return hash_hkdf('sha256', $key, 32, 'BAZNA independent backup AES-256-GCM v2');
+    }
+
+    private static function encryptBackupBytes(string $plain, string $key, string $site, string $name): string
+    {
+        $nonce = random_bytes(12);
+        $tag = '';
+        $cipher = openssl_encrypt($plain, 'aes-256-gcm', self::encryptionKey($key),
+            OPENSSL_RAW_DATA, $nonce, $tag, "BAZNA-BACKUP-V2\0" . $site . "\0" . $name, 16);
+        if (!is_string($cipher) || strlen($tag) !== 16) {
+            throw new RuntimeException('Šifriranje sigurnosne kopije nije uspjelo.');
+        }
+        return $nonce . $tag . $cipher;
+    }
+
+    private static function decryptBackupBytes(string $bytes, string $key, string $site, string $name): string
+    {
+        if (strlen($bytes) < 28 || strlen($bytes) > 8388636) {
+            throw new RuntimeException('Neispravan šifrirani zapis.');
+        }
+        $plain = openssl_decrypt(substr($bytes, 28), 'aes-256-gcm', self::encryptionKey($key),
+            OPENSSL_RAW_DATA, substr($bytes, 0, 12), substr($bytes, 12, 16),
+            "BAZNA-BACKUP-V2\0" . $site . "\0" . $name);
+        if (!is_string($plain) || !is_array(json_decode($plain, true, 40, JSON_THROW_ON_ERROR))) {
+            throw new RuntimeException('Autentičnost šifriranog zapisa nije potvrđena.');
+        }
+        return $plain;
+    }
+
+    private static function backupReadJson(string $source): string
+    {
+        if (is_link($source) || !is_file($source) || filesize($source) > 8 * 1024 * 1024) {
+            throw new RuntimeException('Neispravna datoteka sigurnosne kopije.');
+        }
+        $bytes = file_get_contents($source, false, null, 0, 8 * 1024 * 1024 + 1);
+        if (!is_string($bytes) || strlen($bytes) > 8 * 1024 * 1024 ||
+            !is_array(json_decode($bytes, true, 40, JSON_THROW_ON_ERROR))) {
+            throw new RuntimeException('Neispravni podaci sigurnosne kopije.');
+        }
+        return $bytes;
+    }
+
+    private static function copyBackupFile(string $source, string $target): array
+    {
+        $bytes = self::backupReadJson($source);
+        self::backupWrite($target, $bytes);
+        return ['size' => strlen($bytes), 'sha256' => hash('sha256', $bytes)];
+    }
+
+    public static function verifyIndependentBackup(string $directory, string $key, string $site): array
+    {
+        self::backupKey($key);
+        if (!is_dir($directory) || is_link($directory)) throw new RuntimeException('Nedostaje sigurnosna kopija.');
+        foreach (['manifest.json', 'manifest.hmac'] as $name) {
+            if (is_link($directory . '/' . $name) || !is_file($directory . '/' . $name)) {
+                throw new RuntimeException('Nedostaje manifest sigurnosne kopije.');
+            }
+        }
+        $manifest = file_get_contents($directory . '/manifest.json', false, null, 0, 2097153);
+        $mac = file_get_contents($directory . '/manifest.hmac', false, null, 0, 65);
+        if (!is_string($manifest) || strlen($manifest) > 2097152 || !is_string($mac) ||
+            !hash_equals(hash_hmac('sha256', $manifest, $key), $mac)) {
+            throw new RuntimeException('Autentičnost sigurnosne kopije nije potvrđena.');
+        }
+        $doc = json_decode($manifest, true, 10, JSON_THROW_ON_ERROR);
+        $schema = $doc['schema'] ?? null;
+        if (!in_array($schema, [1, 2], true) || ($doc['site'] ?? null) !== rtrim($site, '/') ||
+            !is_array($doc['files'] ?? null) || count($doc['files']) > 10004) {
+            throw new RuntimeException('Sigurnosna kopija ne pripada ovoj instalaciji.');
+        }
+        $expected = ['manifest.json', 'manifest.hmac'];
+        foreach ($doc['files'] as $name => $entry) {
+            if (!preg_match('/^(?:draft|published|archive|legal-exemptions|archive-[0-9]{14}-[a-f0-9]{12})\.json$/D', $name)) {
+                throw new RuntimeException('Neispravna datoteka manifesta.');
+            }
+            $path = $directory . '/' . $name;
+            if (is_link($path) || !is_file($path) || !is_int($entry['size'] ?? null) ||
+                $entry['size'] < 0 || $entry['size'] > ($schema === 2 ? 8388636 : 8388608) ||
+                ($schema === 2 ? (($entry['encrypted'] ?? null) !== true) : array_key_exists('encrypted', $entry)) ||
+                filesize($path) !== $entry['size'] ||
+                !is_string($entry['sha256'] ?? null) ||
+                !hash_equals($entry['sha256'], (string) hash_file('sha256', $path))) {
+                throw new RuntimeException('Integritet sigurnosne kopije nije potvrđen.');
+            }
+            if ($schema === 2) {
+                $bytes = file_get_contents($path, false, null, 0, 8388637);
+                if (!is_string($bytes) || !hash_equals($entry['sha256'], hash('sha256', $bytes))) {
+                    throw new RuntimeException('Šifrirani zapis se promijenio tijekom provjere.');
+                }
+                self::decryptBackupBytes($bytes, $key, rtrim($site, '/'), $name);
+            }
+            $expected[] = $name;
+        }
+        $actual = array_values(array_diff(scandir($directory) ?: [], ['.', '..']));
+        sort($actual, SORT_STRING);
+        sort($expected, SORT_STRING);
+        if ($actual !== $expected) throw new RuntimeException('Neočekivane datoteke sigurnosne kopije.');
+        return $doc['files'];
+    }
+
+    /** Restore only into a NEW directory; never overwrite active data. */
+    public static function restoreIndependentBackup(string $backup, string $destination, string $key, string $site): void
+    {
+        $files = self::verifyIndependentBackup($backup, $key, $site);
+        $target = self::newBackupPath($destination, $backup);
+        $temp = $target . '.partial-' . bin2hex(random_bytes(12));
+        if (!mkdir($temp, 0700)) throw new RuntimeException('Nije moguće pripremiti oporavak.');
+        foreach ($files as $name => $entry) {
+            if (($entry['encrypted'] ?? false) === true) {
+                $source = $backup . '/' . $name;
+                if (is_link($source)) throw new RuntimeException('Nedopuštena poveznica.');
+                $bytes = file_get_contents($source, false, null, 0, 8388637);
+                if (!is_string($bytes) || strlen($bytes) !== $entry['size'] ||
+                    !hash_equals($entry['sha256'], hash('sha256', $bytes))) {
+                    throw new RuntimeException('Datoteka se promijenila tijekom oporavka.');
+                }
+                self::backupWrite($temp . '/' . $name,
+                    self::decryptBackupBytes($bytes, $key, rtrim($site, '/'), $name));
+            } else {
+                $copied = self::copyBackupFile($backup . '/' . $name, $temp . '/' . $name);
+                if ($copied !== $entry) throw new RuntimeException('Datoteka se promijenila tijekom oporavka.');
+            }
+        }
+        // No automatic promotion into an existing installation.
+        if (file_exists($target) || is_link($target) || !rename($temp, $target)) {
+            throw new RuntimeException('Oporavak nije zaključen.');
+        }
+    }
+
+
+    /**
+     * Private append-only application register. Checksums detect accidental
+     * damage, not malicious replacement by a privileged storage operator.
+     * Authorization is the responsibility of the private operator entrypoint.
+     */
+    public function exemptionRegister(): array
+    {
+        $path = $this->file('legal-exemptions.json');
+        if (is_link($path)) throw new RuntimeException('Nedopuštena poveznica registra.');
+        if (!is_file($path)) return ['schema' => 1, 'events' => [], 'head' => str_repeat('0', 64)];
+        $register = $this->read('legal-exemptions.json');
+        if (($register['schema'] ?? null) !== 1 || !is_array($register['events'] ?? null) ||
+            !array_is_list($register['events']) || count($register['events']) > 2000) {
+            throw new RuntimeException('Neispravan registar iznimaka.');
+        }
+        $previous = str_repeat('0', 64);
+        foreach ($register['events'] as $index => $event) {
+            if (!is_array($event)) throw new RuntimeException('Neispravan zapis registra.');
+            $hash = $event['hash'] ?? '';
+            unset($event['hash']);
+            if (($event['sequence'] ?? null) !== $index + 1 ||
+                ($event['previous'] ?? '') !== $previous ||
+                !is_string($hash) || !hash_equals(self::draftRevision($event), $hash)) {
+                throw new RuntimeException('Integritet registra nije potvrđen.');
+            }
+            $previous = $hash;
+        }
+        if (($register['head'] ?? '') !== $previous) {
+            throw new RuntimeException('Završna kontrolna vrijednost registra nije potvrđena.');
+        }
+        return $register;
+    }
+
+    private function exemptionRow(string $collection, string $id, string $outlet): array
+    {
+        if (!in_array($collection, ['products', 'services', 'on_request'], true) ||
+            $id === '' || strlen($id) > 800 || !preg_match('/^[A-Za-z0-9-]{0,64}$/D', $outlet)) {
+            throw new InvalidArgumentException('Neispravna oznaka stavke registra.');
+        }
+        $matches = [];
+        foreach ($this->read('draft.json')[$collection] ?? [] as $row) {
+            if (($row['id'] ?? '') === $id && ($row['outlet'] ?? '') === $outlet) $matches[] = $row;
+        }
+        if (count($matches) !== 1) throw new InvalidArgumentException('Stavka ne postoji ili oznaka nije jedinstvena.');
+        return $matches[0];
+    }
+
+    /** Record a new advisory assessment, never modify the catalog or feed. */
+    public function recordExemptionAssessment(string $collection, string $id, string $outlet,
+        string $obligation, array $facts, string $operator, string $expectedRowRevision,
+        string $expectedRegisterHead): array
+    {
+        if (trim($operator) === '' || strlen($operator) > 120 || preg_match('/[\x00-\x1f]/', $operator)) {
+            throw new InvalidArgumentException('Nedostaje oznaka ovlaštenog operatera.');
+        }
+        $allowed = ['reason', 'evidence', 'consumer_offer', 'merchant_website', 'legal_act',
+            'price_determined_by_legal_act', 'restricted_consumer_group_or_payment',
+            'exclusive_individual_offer', 'consumer_specific_needs', 'not_objectively_comparable',
+            'standard_comparable_price_element', 'dynamic_formation', 'no_objectively_comparable_elements',
+            'cannot_link_elements_to_reference_date', 'price_displayed_on_machine',
+            'intermediary_channel_only', 'selling_or_advertising_merchant_products'];
+        foreach ($facts as $name => $value) {
+            if (!in_array($name, $allowed, true) ||
+                (in_array($name, ['reason', 'evidence', 'legal_act'], true)
+                    ? (!is_string($value) || strlen($value) > 800 || preg_match('/[\x00-\x1f]/', $value))
+                    : !is_bool($value))) {
+                throw new InvalidArgumentException('Neispravno polje procjene.');
+            }
+        }
+        if (!is_string($facts['evidence'] ?? null) || strlen(trim($facts['evidence'])) < 12 ||
+            !is_string($facts['reason'] ?? null) || trim($facts['reason']) === '') {
+            throw new InvalidArgumentException('Potrebni su konkretna osnova i dokumentirani dokaz.');
+        }
+        return $this->catalogTransaction(function () use ($collection, $id, $outlet, $obligation,
+            $facts, $operator, $expectedRowRevision, $expectedRegisterHead): array {
+            $row = $this->exemptionRow($collection, $id, $outlet);
+            $revision = self::draftRevision($row);
+            $register = $this->exemptionRegister();
+            if (!hash_equals($revision, $expectedRowRevision) ||
+                !hash_equals($register['head'], $expectedRegisterHead)) {
+                throw new InvalidArgumentException('Podaci ili registar su izmijenjeni. Ponovite pregled.');
+            }
+            if (count($register['events']) >= 2000) {
+                throw new RuntimeException('Registar je dosegnuo granicu. Potreban je kontrolirani arhivski postupak.');
+            }
+            $facts['item_id'] = $id;
+            $facts['reviewed_for'] = $obligation;
+            $assessment = self::assessExemption($facts, $obligation);
+            $event = ['sequence' => count($register['events']) + 1, 'previous' => $register['head'],
+                'created_at' => gmdate('c'), 'operator' => $operator, 'collection' => $collection,
+                'id' => $id, 'outlet' => $outlet, 'row_revision' => $revision,
+                'facts' => $facts, 'assessment' => $assessment];
+            $event['hash'] = self::draftRevision($event);
+            $register['events'][] = $event;
+            $register['head'] = $event['hash'];
+            $this->write('legal-exemptions.json', $register);
+            return $event;
+        });
+    }
+
+    /** Private review: an amended/deleted row invalidates the last assessment. */
+    public function exemptionAssessmentStatus(string $collection, string $id, string $outlet,
+        string $obligation): array
+    {
+        if (!in_array($obligation, ['display', 'publication'], true)) {
+            throw new InvalidArgumentException('Neispravna vrsta obveze.');
+        }
+        $row = $this->exemptionRow($collection, $id, $outlet);
+        $revision = self::draftRevision($row);
+        $register = $this->exemptionRegister();
+        $result = ['status' => 'review_required', 'row_revision' => $revision,
+            'register_head' => $register['head'], 'may_omit_from_feed' => false];
+        foreach (array_reverse($register['events']) as $event) {
+            if ($event['collection'] !== $collection || $event['id'] !== $id ||
+                $event['outlet'] !== $outlet || $event['assessment']['obligation'] !== $obligation) continue;
+            $result['status'] = hash_equals($event['row_revision'], $revision)
+                ? $event['assessment']['status'] : 'stale_review_required';
+            $result['last_event'] = $event['hash'];
+            break;
+        }
+        return $result;
+    }
+
+
+    /** Store this checkpoint outside the live catalog on trusted media. */
+    public function exemptionCheckpoint(): array
+    {
+        $register = $this->exemptionRegister();
+        return ['schema' => 1, 'site' => $this->base(), 'sequence' => count($register['events']),
+            'head' => $register['head']];
+    }
+
+    /** Verify an independently retained trusted prefix; later valid appends are allowed. */
+    public function verifyExemptionCheckpoint(array $checkpoint): array
+    {
+        $sequence = $checkpoint['sequence'] ?? null;
+        $head = $checkpoint['head'] ?? null;
+        if (($checkpoint['schema'] ?? null) !== 1 || ($checkpoint['site'] ?? null) !== $this->base() ||
+            !is_int($sequence) || $sequence < 0 || !is_string($head) || !preg_match('/^[a-f0-9]{64}$/D', $head)) {
+            throw new InvalidArgumentException('Neispravna neovisna kontrolna vrijednost.');
+        }
+        $register = $this->exemptionRegister();
+        $actual = $sequence === 0 ? str_repeat('0', 64) : ($register['events'][$sequence - 1]['hash'] ?? '');
+        if ($sequence > count($register['events']) || !hash_equals($head, $actual)) {
+            throw new RuntimeException('Registar ne odgovara neovisno spremljenoj kontrolnoj vrijednosti.');
+        }
+        return ['verified_prefix' => $sequence, 'current_sequence' => count($register['events']), 'head' => $register['head']];
+    }
+
+    public function recoverPublication(): void
+    {
+        $this->catalogTransaction(static function (): void {});
+    }
+
+    private function recoverPublicationLocked(): void
+    {
+        $marker = $this->file('publication-pending.json');
+        if (!is_file($marker)) return;
+        $intent = $this->read('publication-pending.json');
+        $archive = $intent['archive_file'] ?? '';
+        if (($intent['schema'] ?? null) !== 1 || !is_string($archive) ||
+            ($archive !== '' && !preg_match('/^archive-[0-9]{14}-[a-f0-9]{12}\.json$/D', $archive))) {
+            throw new RuntimeException('Neispravan zapis oporavka objave.');
+        }
+        foreach (['before', 'next', 'history'] as $key) {
+            if (!is_string($intent[$key] ?? null) ||
+                !preg_match('/^[a-f0-9]{64}$/D', $intent[$key])) {
+                throw new RuntimeException('Neispravna kontrolna vrijednost oporavka.');
+            }
+        }
+        foreach (['publication-next.json', 'publication-history.json'] as $file) {
+            if (!is_file($this->file($file))) throw new RuntimeException('Nedostaje zapis oporavka objave.');
+        }
+        $next = $this->read('publication-next.json');
+        $history = $this->read('publication-history.json');
+        $current = $this->read('published.json');
+        $currentHash = self::draftRevision($current);
+        if (!hash_equals($intent['next'], self::draftRevision($next)) ||
+            !hash_equals($intent['history'], self::draftRevision($history)) ||
+            (!hash_equals($intent['before'], $currentHash) && !hash_equals($intent['next'], $currentHash)) ||
+            !isset($next['published_at'], $next['publication_sequence'])) {
+            throw new RuntimeException('Integritet nedovršene objave nije potvrđen.');
+        }
+        if ($archive !== '' && (!is_file($this->file($archive)) ||
+            !hash_equals($intent['before'], self::draftRevision($this->read($archive))))) {
+            throw new RuntimeException('Izvorni arhivski cjenik nije potvrđen.');
+        }
+        // Index is installed first, so a newly visible publication always has
+        // a reachable predecessor. Replaying these writes is idempotent.
+        $this->write('archive.json', $history);
+        $this->write('published.json', $next);
+        if (!unlink($marker)) throw new RuntimeException('Oporavak objave nije zaključen.');
+        // Staging files may remain after a crash; without a marker they are
+        // inert and will be replaced by the next publication.
+    }
+
     public function publish(bool $onlyWhenChanged = false, bool $requireOfficial = false): array
     {
         return $this->catalogTransaction(function () use ($onlyWhenChanged, $requireOfficial): array {
@@ -420,7 +968,7 @@ final class Core
             $identity = $this->officialIdentity();
             if ($requireOfficial) {
                 if ($identity === '') {
-                    throw new RuntimeException('Automatska objava nije moguća bez valjanog OIB-a ili matičnog broja.');
+                    throw new RuntimeException('Objava službenog cjenika nije moguća bez valjanog OIB-a ili matičnog broja.');
                 }
                 foreach (array_merge([''], array_column($catalog['outlets'], 'code')) as $outlet) {
                     foreach (self::KINDS as $kind) {
@@ -428,7 +976,7 @@ final class Core
                         if ($missing !== []) {
                             $first = $missing[0];
                             throw new RuntimeException(
-                                'Automatska objava za ' . $kind . ' / ' .
+                                'Objava službenog cjenika za ' . $kind . ' / ' .
                                 ($outlet !== '' ? $outlet : 'webshop') .
                                 ': nedostaje ' . $first['field'] . ' u retku ' . $first['row'] . '.'
                             );
@@ -453,8 +1001,9 @@ final class Core
             // Retain archives indefinitely until merchant-supervised legal
             // retention review. Prevent two concurrent publishes from losing
             // one archive-index update.
+            $history = $this->read('archive.json');
+            $archiveFile = '';
             if (isset($existing['published_at'])) {
-                $history = $this->read('archive.json');
                 $versions = $history['versions'] ?? [];
                 $archiveId = gmdate('YmdHis') . '-' . bin2hex(random_bytes(6));
                 $archiveFile = 'archive-' . $archiveId . '.json';
@@ -464,13 +1013,27 @@ final class Core
                     'published_at' => $existing['published_at'],
                 ]);
                 $history['versions'] = $versions;
-                $this->write('archive.json', $history);
             }
             $catalog['published_at'] = $timestamp;
             // Monotonic per-store publication sequence, retained with each snapshot.
             $catalog['publication_sequence'] = max(1, (int) ($existing['publication_sequence'] ?? 0) + 1);
             $catalog['official_identity'] = $identity;
-            $this->write('published.json', $catalog);
+            if ($this->traderConfiguration !== null) {
+                $catalog['official_main_store'] = [
+                    'type' => $this->traderSetting('BAZNA_MAIN_STORE_TYPE'),
+                    'address' => $this->traderSetting('BAZNA_MAIN_STORE_ADDRESS'),
+                    'code' => $this->traderSetting('BAZNA_MAIN_STORE_CODE'),
+                ];
+            }
+            $this->write('publication-next.json', $catalog);
+            $this->write('publication-history.json', $history);
+            $this->write('publication-pending.json', [
+                'schema' => 1, 'archive_file' => $archiveFile,
+                'before' => self::draftRevision($existing),
+                'next' => self::draftRevision($catalog),
+                'history' => self::draftRevision($history),
+            ]);
+            $this->recoverPublicationLocked();
             return $catalog;
         });
     }
@@ -647,10 +1210,18 @@ final class Core
     }
 
     /** Must be explicitly configured. An unknown identity cannot be invented. */
+    private function traderSetting(string $key): string
+    {
+        if ($this->traderConfiguration !== null) {
+            return (string) ($this->traderConfiguration[$key] ?? '');
+        }
+        return (string) (getenv($key) ?: '');
+    }
+
     public function officialIdentity(): string
     {
-        $oib = (string) (getenv('BAZNA_TRADER_OIB') ?: '');
-        $mb = (string) (getenv('BAZNA_TRADER_MB') ?: '');
+        $oib = $this->traderSetting('BAZNA_TRADER_OIB');
+        $mb = $this->traderSetting('BAZNA_TRADER_MB');
         if ($oib !== '' && $mb !== '') return '';
         if ($oib !== '') return self::validOib($oib) ? $oib : '';
         return preg_match('/^\d{8}$/D', $mb) ? $mb : '';
@@ -661,6 +1232,75 @@ final class Core
      * historic retail price from the current price or a Shopify compareAt.
      * This contract intentionally matches WP Official_Feed::evidence_issue.
      */
+
+    /**
+     * Private advisory assessment of one price and one obligation.
+     * No status returned here grants permission to omit a published item.
+     * Facts and evidence must be separately recorded for each rulebook.
+     * Compatible with PHP 7.4 for the WordPress adapter.
+     */
+    public static function assessExemption(array $facts, string $obligation): array
+    {
+        $articles = ['display' => '1583', 'publication' => '1584'];
+        if (!isset($articles[$obligation])) {
+            throw new \InvalidArgumentException('Neispravna vrsta obveze.');
+        }
+        $result = ['obligation' => $obligation, 'rulebook' => 'NN-132-2026-' . $articles[$obligation],
+            'status' => 'review_required', 'reason' => '', 'legal_compliance_certified' => false,
+            'may_omit_from_feed' => false];
+        $reason = $facts['reason'] ?? '';
+        if (!is_string($reason)) return $result;
+        $result['reason'] = $reason;
+        $proof = $facts['evidence'] ?? '';
+        $item = $facts['item_id'] ?? '';
+        if (($facts['reviewed_for'] ?? '') !== $obligation ||
+            !is_string($item) || trim($item) === '' || strlen($item) > 800 ||
+            !is_string($proof) || strlen(trim($proof)) < 12 || strlen($proof) > 800 ||
+            preg_match('/[\x00-\x1f]/', $item . $proof)) return $result;
+        if ($reason === 'business_only') {
+            if (($facts['consumer_offer'] ?? null) === false) $result['status'] = 'scope_candidate';
+            return $result;
+        }
+        if (($facts['consumer_offer'] ?? null) !== true) return $result;
+        if ($reason === 'no_website') {
+            if ($obligation === 'publication' && ($facts['merchant_website'] ?? null) === false) {
+                $result['status'] = 'scope_candidate';
+            }
+            return $result;
+        }
+        if ($obligation === 'publication' && ($facts['merchant_website'] ?? null) !== true) return $result;
+        if ($reason === 'none') {
+            $result['status'] = 'required';
+            return $result;
+        }
+        // Each candidate concerns a concrete price, not a sector/category.
+        // Fixed comparable elements may still be subject to both obligations.
+        $conditions = [
+            'regulated_price' => ['price_determined_by_legal_act'],
+            'group_or_payment_discount' => ['restricted_consumer_group_or_payment'],
+            'personalized_price' => ['exclusive_individual_offer', 'consumer_specific_needs',
+                'not_objectively_comparable'],
+            'dynamic_price' => ['dynamic_formation', 'no_objectively_comparable_elements',
+                'cannot_link_elements_to_reference_date'],
+            'vending_machine' => ['price_displayed_on_machine'],
+            'intermediary_channel' => ['intermediary_channel_only'],
+        ];
+        if (!isset($conditions[$reason])) return $result;
+        if ($reason === 'regulated_price') {
+            $act = $facts['legal_act'] ?? '';
+            if (!is_string($act) || strlen(trim($act)) < 8 || strlen($act) > 500) return $result;
+        }
+        if (in_array($reason, ['personalized_price', 'dynamic_price'], true) &&
+            ($facts['standard_comparable_price_element'] ?? null) !== false) return $result;
+        foreach ($conditions[$reason] as $condition) {
+            if (($facts[$condition] ?? null) !== true) return $result;
+        }
+        if ($reason === 'intermediary_channel' && $obligation === 'display' &&
+            ($facts['selling_or_advertising_merchant_products'] ?? null) !== true) return $result;
+        $result['status'] = 'exemption_candidate';
+        return $result;
+    }
+
     public static function legalEvidenceIssue(array $row, string $kind): string
     {
         if (($row['historical_verified'] ?? false) !== true) return 'historical_verified';
@@ -745,6 +1385,23 @@ final class Core
         return $rows;
     }
 
+    /**
+     * Build the HTTP filename and payload from one atomic published snapshot.
+     * A concurrent publication must never pair an old filename with new prices.
+     */
+    public function officialPublication(string $kind, string $format, string $outlet = ''): array
+    {
+        $snapshot = $this->read('published.json');
+        if (!isset($snapshot['published_at'])) {
+            throw new RuntimeException('Službeni cjenik nije objavljen.');
+        }
+        $name = $this->officialFilename($kind, $format, $outlet, $snapshot);
+        $body = $format === 'csv'
+            ? $this->officialCsv($kind, $outlet, $snapshot)
+            : $this->officialXml($kind, $outlet, $snapshot);
+        return ['filename' => $name, 'body' => $body, 'format' => $format];
+    }
+
     /** Stable URL; Content-Disposition name includes identity, outlet, type and local timestamp. */
     public function officialFilename(string $kind, string $format, string $outlet = '', ?array $snapshot = null): string
     {
@@ -778,9 +1435,10 @@ final class Core
             else {
                 // A webshop feed is NOT automatically the same price list as
                 // all physical outlets; operator supplies exact place metadata.
-                $kindOfPlace = (string) (getenv('BAZNA_MAIN_STORE_TYPE') ?: '');
-                $address = (string) (getenv('BAZNA_MAIN_STORE_ADDRESS') ?: '');
-                $code = (string) (getenv('BAZNA_MAIN_STORE_CODE') ?: '');
+                $main = $published['official_main_store'] ?? null;
+                $kindOfPlace = is_array($main) ? (string) ($main['type'] ?? '') : $this->traderSetting('BAZNA_MAIN_STORE_TYPE');
+                $address = is_array($main) ? (string) ($main['address'] ?? '') : $this->traderSetting('BAZNA_MAIN_STORE_ADDRESS');
+                $code = is_array($main) ? (string) ($main['code'] ?? '') : $this->traderSetting('BAZNA_MAIN_STORE_CODE');
             }
             $slug = static function (string $raw): string {
                 $raw = strtolower(trim($raw));
@@ -1005,7 +1663,7 @@ final class Core
             $ready = isset($published['published_at']) && $this->officialIdentity() !== '' &&
                 $this->officialMissing($kind, '', $published) === [];
             if ($ready) {
-                try { $this->officialFilename($kind, 'csv'); }
+                try { $this->officialFilename($kind, 'csv', '', $published); }
                 catch (\Throwable $error) { $ready = false; }
             }
             $officialFeeds[$kind] = [
@@ -1016,6 +1674,8 @@ final class Core
             ];
             $feeds[$kind] = [
                 'csv' => $endpoint . '/' . $kind . '/csv',
+                'xml' => $endpoint . '/' . $kind . '/xml',
+                'available_xml' => isset($published['published_at']),
                 'available_csv' => isset($published['published_at']),
             ];
         }
@@ -1025,6 +1685,8 @@ final class Core
             foreach (self::KINDS as $kind) {
                 $o['feeds'][$kind] = [
                     'csv' => $feeds[$kind]['csv'] . '?oznaka=' . rawurlencode($outlet['code']),
+                    'xml' => $feeds[$kind]['xml'] . '?oznaka=' . rawurlencode($outlet['code']),
+                    'available_xml' => true,
                     'available_csv' => true,
                 ];
             }
@@ -1033,7 +1695,7 @@ final class Core
                 $ready = isset($published['published_at']) && $this->officialIdentity() !== '' &&
                     $this->officialMissing($kind, $outlet['code'], $published) === [];
                 if ($ready) {
-                    try { $this->officialFilename($kind, 'csv', $outlet['code']); }
+                    try { $this->officialFilename($kind, 'csv', $outlet['code'], $published); }
                     catch (\Throwable $error) { $ready = false; }
                 }
                 $o['official_feeds'][$kind] = [
@@ -1058,6 +1720,11 @@ final class Core
             ],
             'legal' => $this->legal(),
             'published_at' => $published['published_at'] ?? null,
+            // A monotonic sequence distinguishes replacements within one second.
+            // No private draft or evidence is included in this public token.
+            'publication_revision' => isset($published['published_at'])
+                ? hash('sha256', $published['published_at'] . ':' . (string) ($published['publication_sequence'] ?? 0))
+                : null,
             'cjenik' => $base . '/bazna/cjenik',
             'archive' => $base . '/bazna/arhiva',
             'type_archive' => $base . '/bazna/v1/arhiva',
@@ -1108,6 +1775,34 @@ final class Core
             ? $this->officialCsv($kind, $outlet, $snapshot)
             : $this->officialXml($kind, $outlet, $snapshot);
         return ['filename' => $name, 'body' => $body, 'format' => $format];
+    }
+
+    /** Public archive landing page using only published, validated archive links. */
+    public function publicArchiveHtml(): string
+    {
+        $html = '<!doctype html><html lang="hr"><head><meta charset="utf-8">' .
+            '<meta name="viewport" content="width=device-width, initial-scale=1">' .
+            '<title>BAZNA — Arhiva cjenika</title><style>' .
+            'body{background:#081525;color:#f6f8fc;font:16px system-ui;margin:0}' .
+            'main{max-width:900px;margin:auto;padding:20px}a{color:#ffb860}' .
+            'li{padding:10px;overflow-wrap:anywhere;border-bottom:1px solid #364b65}' .
+            '</style></head><body><main><h1>Arhiva javnih cjenika</h1>' .
+            '<p><a href="' . self::esc($this->link('bazna/cjenik')) . '">Aktualni cjenik</a></p>';
+        $entries = $this->archives();
+        if ($entries === []) {
+            $html .= '<p>Nema prethodnih objavljenih cjenika.</p>';
+        } else {
+            $html .= '<ul>';
+            foreach ($entries as $entry) {
+                $label = $entry['date'] . ' · ' . $entry['kind'] . ' · ' .
+                    $entry['outlet'] . ' · ' . strtoupper($entry['format']) .
+                    (!empty($entry['official']) ? ' · Službeni cjenik' : '');
+                $html .= '<li><a href="' . self::esc($entry['url']) . '">' .
+                    self::esc($label) . '</a></li>';
+            }
+            $html .= '</ul>';
+        }
+        return $html . '</main></body></html>';
     }
 
     public function archives(): array
