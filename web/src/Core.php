@@ -509,10 +509,10 @@ final class Core
      */
     /** Operator-only independent, authenticated backup. Destination must
      * be a new directory outside the live catalog and document root. */
-    public function createIndependentBackup(string $destination, string $key): void
+    public function createIndependentBackup(string $destination, string $key, bool $encrypted = true): void
     {
         self::backupKey($key);
-        $this->catalogTransaction(function () use ($destination, $key): void {
+        $this->catalogTransaction(function () use ($destination, $key, $encrypted): void {
             $target = self::newBackupPath($destination, $this->storage);
             $temp = $target . '.partial-' . bin2hex(random_bytes(12));
             if (!mkdir($temp, 0700)) throw new RuntimeException('Nije moguće pripremiti sigurnosnu kopiju.');
@@ -538,10 +538,18 @@ final class Core
                     if (str_starts_with($name, 'archive-')) throw new RuntimeException('Nedostaje arhivski cjenik.');
                     continue;
                 }
-                $files[$name] = self::copyBackupFile($source, $temp . '/' . $name);
+                if ($encrypted) {
+                    $plain = self::backupReadJson($source);
+                    $bytes = self::encryptBackupBytes($plain, $key, $this->base(), $name);
+                    self::backupWrite($temp . '/' . $name, $bytes);
+                    $files[$name] = ['size' => strlen($bytes), 'sha256' => hash('sha256', $bytes),
+                        'encrypted' => true];
+                } else {
+                    $files[$name] = self::copyBackupFile($source, $temp . '/' . $name);
+                }
             }
             ksort($files, SORT_STRING);
-            $manifest = json_encode(['schema' => 1, 'site' => $this->base(), 'created_at' => gmdate('c'),
+            $manifest = json_encode(['schema' => $encrypted ? 2 : 1, 'site' => $this->base(), 'created_at' => gmdate('c'),
                 'files' => $files], JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR);
             self::backupWrite($temp . '/manifest.json', $manifest);
             self::backupWrite($temp . '/manifest.hmac', hash_hmac('sha256', $manifest, $key));
@@ -589,7 +597,42 @@ final class Core
         } finally { fclose($stream); }
     }
 
-    private static function copyBackupFile(string $source, string $target): array
+    /** AES-256-GCM with a fresh 96-bit nonce for each file.
+     * Domain separation binds ciphertext to its exact installation and filename.
+     * Manifest authentication retains the schema-1 key contract.
+     */
+    private static function encryptionKey(string $key): string
+    {
+        return hash_hkdf('sha256', $key, 32, 'BAZNA independent backup AES-256-GCM v2');
+    }
+
+    private static function encryptBackupBytes(string $plain, string $key, string $site, string $name): string
+    {
+        $nonce = random_bytes(12);
+        $tag = '';
+        $cipher = openssl_encrypt($plain, 'aes-256-gcm', self::encryptionKey($key),
+            OPENSSL_RAW_DATA, $nonce, $tag, "BAZNA-BACKUP-V2\0" . $site . "\0" . $name, 16);
+        if (!is_string($cipher) || strlen($tag) !== 16) {
+            throw new RuntimeException('Šifriranje sigurnosne kopije nije uspjelo.');
+        }
+        return $nonce . $tag . $cipher;
+    }
+
+    private static function decryptBackupBytes(string $bytes, string $key, string $site, string $name): string
+    {
+        if (strlen($bytes) < 28 || strlen($bytes) > 8388636) {
+            throw new RuntimeException('Neispravan šifrirani zapis.');
+        }
+        $plain = openssl_decrypt(substr($bytes, 28), 'aes-256-gcm', self::encryptionKey($key),
+            OPENSSL_RAW_DATA, substr($bytes, 0, 12), substr($bytes, 12, 16),
+            "BAZNA-BACKUP-V2\0" . $site . "\0" . $name);
+        if (!is_string($plain) || !is_array(json_decode($plain, true, 40, JSON_THROW_ON_ERROR))) {
+            throw new RuntimeException('Autentičnost šifriranog zapisa nije potvrđena.');
+        }
+        return $plain;
+    }
+
+    private static function backupReadJson(string $source): string
     {
         if (is_link($source) || !is_file($source) || filesize($source) > 8 * 1024 * 1024) {
             throw new RuntimeException('Neispravna datoteka sigurnosne kopije.');
@@ -599,6 +642,12 @@ final class Core
             !is_array(json_decode($bytes, true, 40, JSON_THROW_ON_ERROR))) {
             throw new RuntimeException('Neispravni podaci sigurnosne kopije.');
         }
+        return $bytes;
+    }
+
+    private static function copyBackupFile(string $source, string $target): array
+    {
+        $bytes = self::backupReadJson($source);
         self::backupWrite($target, $bytes);
         return ['size' => strlen($bytes), 'sha256' => hash('sha256', $bytes)];
     }
@@ -619,7 +668,8 @@ final class Core
             throw new RuntimeException('Autentičnost sigurnosne kopije nije potvrđena.');
         }
         $doc = json_decode($manifest, true, 10, JSON_THROW_ON_ERROR);
-        if (($doc['schema'] ?? null) !== 1 || ($doc['site'] ?? null) !== rtrim($site, '/') ||
+        $schema = $doc['schema'] ?? null;
+        if (!in_array($schema, [1, 2], true) || ($doc['site'] ?? null) !== rtrim($site, '/') ||
             !is_array($doc['files'] ?? null) || count($doc['files']) > 10003) {
             throw new RuntimeException('Sigurnosna kopija ne pripada ovoj instalaciji.');
         }
@@ -630,10 +680,19 @@ final class Core
             }
             $path = $directory . '/' . $name;
             if (is_link($path) || !is_file($path) || !is_int($entry['size'] ?? null) ||
-                $entry['size'] < 0 || $entry['size'] > 8388608 || filesize($path) !== $entry['size'] ||
+                $entry['size'] < 0 || $entry['size'] > ($schema === 2 ? 8388636 : 8388608) ||
+                ($schema === 2 ? (($entry['encrypted'] ?? null) !== true) : array_key_exists('encrypted', $entry)) ||
+                filesize($path) !== $entry['size'] ||
                 !is_string($entry['sha256'] ?? null) ||
                 !hash_equals($entry['sha256'], (string) hash_file('sha256', $path))) {
                 throw new RuntimeException('Integritet sigurnosne kopije nije potvrđen.');
+            }
+            if ($schema === 2) {
+                $bytes = file_get_contents($path, false, null, 0, 8388637);
+                if (!is_string($bytes) || !hash_equals($entry['sha256'], hash('sha256', $bytes))) {
+                    throw new RuntimeException('Šifrirani zapis se promijenio tijekom provjere.');
+                }
+                self::decryptBackupBytes($bytes, $key, rtrim($site, '/'), $name);
             }
             $expected[] = $name;
         }
@@ -652,8 +711,20 @@ final class Core
         $temp = $target . '.partial-' . bin2hex(random_bytes(12));
         if (!mkdir($temp, 0700)) throw new RuntimeException('Nije moguće pripremiti oporavak.');
         foreach ($files as $name => $entry) {
-            $copied = self::copyBackupFile($backup . '/' . $name, $temp . '/' . $name);
-            if ($copied !== $entry) throw new RuntimeException('Datoteka se promijenila tijekom oporavka.');
+            if (($entry['encrypted'] ?? false) === true) {
+                $source = $backup . '/' . $name;
+                if (is_link($source)) throw new RuntimeException('Nedopuštena poveznica.');
+                $bytes = file_get_contents($source, false, null, 0, 8388637);
+                if (!is_string($bytes) || strlen($bytes) !== $entry['size'] ||
+                    !hash_equals($entry['sha256'], hash('sha256', $bytes))) {
+                    throw new RuntimeException('Datoteka se promijenila tijekom oporavka.');
+                }
+                self::backupWrite($temp . '/' . $name,
+                    self::decryptBackupBytes($bytes, $key, rtrim($site, '/'), $name));
+            } else {
+                $copied = self::copyBackupFile($backup . '/' . $name, $temp . '/' . $name);
+                if ($copied !== $entry) throw new RuntimeException('Datoteka se promijenila tijekom oporavka.');
+            }
         }
         // No automatic promotion into an existing installation.
         if (file_exists($target) || is_link($target) || !rename($temp, $target)) {

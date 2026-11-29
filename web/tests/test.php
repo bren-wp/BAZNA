@@ -451,6 +451,14 @@ $key = random_bytes(32);
 $backup = $root . '/verified-copy';
 $restored = $root . '/restored-copy';
 $recovery->createIndependentBackup($backup, $key);
+check(!str_contains((string) file_get_contents($backup . '/published.json'), 'maloprodajna_cijena'),
+    'New backup stores encrypted catalog rather than plaintext');
+$legacy = $root . '/legacy-copy';
+$legacyRestored = $root . '/legacy-restored';
+$recovery->createIndependentBackup($legacy, $key, false);
+Core::restoreIndependentBackup($legacy, $legacyRestored, $key, 'https://primjer.hr');
+check((new Core($legacyRestored, 'https://primjer.hr'))->read('published.json') === $next,
+    'Legacy schema 1 backups still restore');
 $files = Core::verifyIndependentBackup($backup, $key, 'https://primjer.hr');
 check(isset($files['published.json'], $files[$file]), 'Backup contains original archived and current generation');
 Core::restoreIndependentBackup($backup, $restored, $key, 'https://primjer.hr');
@@ -471,7 +479,9 @@ $blocked = false;
 try { Core::verifyIndependentBackup($backup, $key, 'https://druga.hr'); }
 catch (RuntimeException $ignored) { $blocked = true; }
 check($blocked, 'Backup from another installation rejected');
-file_put_contents($backup . '/published.json', '{}');
+$ciphertext = (string) file_get_contents($backup . '/published.json');
+$ciphertext[30] = chr(ord($ciphertext[30]) ^ 1);
+file_put_contents($backup . '/published.json', $ciphertext);
 $blocked = false;
 try { Core::verifyIndependentBackup($backup, $key, 'https://primjer.hr'); }
 catch (RuntimeException $ignored) { $blocked = true; }

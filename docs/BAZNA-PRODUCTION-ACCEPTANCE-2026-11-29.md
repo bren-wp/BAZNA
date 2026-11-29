@@ -73,3 +73,7 @@ Existing public routes, storage schemas and package identity are intentionally p
 ## Independent catalog backup and isolated restore
 - Shared Core adds HMAC-SHA256 manifest, exact file checksums and site binding for draft/current/indexed archives; backup is serialized with catalog writes. Verification rejects foreign site, wrong key, unexpected files and tampered content. Restore copies to a new directory and checks copied bytes, never replacing an existing directory. CLI is restricted to operator use with separate key.
 - Tests exercise round-trip recovery and integrity rejection. No automatic backup scheduling, encryption, offsite media validation, CMS database/configuration backup, Shopify privacy-aware backup, or physical power-loss acceptance is claimed. Partial directories must be inspected or cleaned by an operator.
+
+## Encrypted catalog backup and scheduled invocation
+- New backups default to schema 2 AES-256-GCM per file with HKDF-separated encryption key, fresh nonce, full tag and site/filename binding. Manifest HMAC covers ciphertext checksums and sizes. Legacy schema 1 remains readable. Restore verifies ciphertext again before decrypting into an isolated new directory.
+- CLI daily command supports operator scheduling, verifies an existing dated copy and does not prune. Tests exercise ciphertext tampering and legacy recovery. No system scheduler has been installed, no offsite medium has been independently verified, and CMS database/configuration/credentials are not covered.

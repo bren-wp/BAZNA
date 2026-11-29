@@ -14,6 +14,16 @@ try {
     $core = new Core($storage, $site);
     if ($argc === 3 && $argv[1] === 'create') {
         $core->createIndependentBackup($argv[2], $key);
+    } elseif ($argc === 3 && $argv[1] === 'daily') {
+        // Caller schedules the command using cron/systemd; no silent pruning.
+        $parent = realpath($argv[2]);
+        if ($parent === false || !is_dir($parent)) throw new RuntimeException('Nedostaje mapa sigurnosnih kopija.');
+        $target = $parent . '/bazna-' . gmdate('Y-m-d');
+        if (is_dir($target)) {
+            Core::verifyIndependentBackup($target, $key, $site);
+        } else {
+            $core->createIndependentBackup($target, $key);
+        }
     } elseif ($argc === 3 && $argv[1] === 'verify') {
         Core::verifyIndependentBackup($argv[2], $key, $site);
     } elseif ($argc === 4 && $argv[1] === 'restore') {
@@ -27,7 +37,7 @@ try {
         }
         Core::restoreIndependentBackup($argv[2], $argv[3], $key, $site);
     } else {
-        throw new RuntimeException('Uporaba: backup.php create MAPA | verify MAPA | restore KOPIJA NOVA_MAPA');
+        throw new RuntimeException('Uporaba: backup.php create MAPA | daily RODITELJSKA_MAPA | verify MAPA | restore KOPIJA NOVA_MAPA');
     }
     echo "BAZNA: operacija uspješno provjerena.\n";
 } catch (Throwable $e) {
