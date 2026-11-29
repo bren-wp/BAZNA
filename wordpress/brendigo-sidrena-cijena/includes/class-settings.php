@@ -344,7 +344,9 @@ class Brendigo_Sidrena_Cijena_Settings {
 	 * @return string HH:MM in 24-hour format.
 	 */
 	public function daily_time() {
-		return $this->sanitize_daily_time( $this->get( 'daily_time', '07:00' ) );
+		return Brendigo_Sidrena_Cijena_Legal::effective_publication_time(
+			$this->sanitize_daily_time( $this->get( 'daily_time', '07:00' ) )
+		);
 	}
 
 	/**
