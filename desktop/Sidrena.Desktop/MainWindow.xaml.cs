@@ -759,12 +759,32 @@ public partial class MainWindow : Window
             U.Muted("Dostupni cjenici:"),feeds));
         // Private, explicit draft sync uses an application-specific password.
         // It never stores credentials or silently changes the public price list.
+        var syncMode=new ComboBox { Width=280 };
+        syncMode.Items.Add("WordPress");
+        syncMode.Items.Add("Web PHP / Joomla / Drupal");
+        syncMode.SelectedIndex=0;
         var syncUsername=U.Box("WordPress korisničko ime",280);
         var syncPassword=new PasswordBox { MaxLength=128, Width=280 };
         var remoteRows=new ComboBox { MinWidth=220,MaxWidth=480 };
         var remotePrice=U.Box("Nova aktualna cijena, npr. 12,50",180);
         var syncStatus=U.Muted("Za uređivanje odaberite samostalni BAZNA katalog (bez WooCommercea).");
         DraftSyncSnapshot? remoteDraft=null;
+        string? draftSite=null;
+        bool draftShared=false;
+        void ResetDraft()
+        {
+            _pendingWordPressRequest?.Cancel();
+            remoteDraft=null;draftSite=null;remoteRows.Items.Clear();
+        }
+        site.TextChanged+=(_,_)=>ResetDraft();
+        syncUsername.TextChanged+=(_,_)=>ResetDraft();
+        syncPassword.PasswordChanged+=(_,_)=>ResetDraft();
+        syncMode.SelectionChanged+=(_,_)=>{
+            ResetDraft();
+            syncUsername.IsEnabled=syncMode.SelectedIndex==0;
+            syncPassword.Clear();
+            syncStatus.Text="Unesite pristupne podatke odabrane platforme.";
+        };
         remoteRows.SelectionChanged+=(_,_)=>{
             if(remoteRows.SelectedItem is DraftSyncRow row)
                 remotePrice.Text=row.CurrentPrice;
@@ -777,13 +797,16 @@ public partial class MainWindow : Window
             syncStatus.Text="Provjeravam prava i preuzimam privatni nacrt…";
             try
             {
-                var snapshot=await AuthenticatedDraftSync.PullAsync(site.Text,syncUsername.Text,
-                    syncPassword.Password,cancellationToken:lifetime.Token);
+                var selectedSite=site.Text;
+                var shared=syncMode.SelectedIndex==1;
+                remoteDraft=null;draftSite=null;remoteRows.Items.Clear();
+                var snapshot=await AuthenticatedDraftSync.PullAsync(selectedSite,syncUsername.Text,
+                    syncPassword.Password,cancellationToken:lifetime.Token,sharedPhp:shared);
                 if(lifetime.IsCancellationRequested || _activePage!="Sinkronizacija")return;
-                remoteDraft=snapshot;
+                remoteDraft=snapshot;draftSite=selectedSite;draftShared=shared;
                 remoteRows.Items.Clear();
                 foreach(var row in snapshot.Rows)remoteRows.Items.Add(row);
-                remoteRows.DisplayMemberPath="Name";
+                remoteRows.DisplayMemberPath="Label";
                 if(remoteRows.Items.Count>0)remoteRows.SelectedIndex=0;
                 syncStatus.Text=$"Učitano {snapshot.Rows.Count} stavki. Nije izmijenjen ni objavljen cjenik.";
             }
@@ -800,7 +823,8 @@ public partial class MainWindow : Window
             }
         },true));
         syncActions.Children.Add(U.Action("Spremi aktualnu cijenu u nacrt",async ()=>{
-            if(remoteDraft is null || remoteRows.SelectedItem is not DraftSyncRow row)
+            if(remoteDraft is null || draftSite!=site.Text || draftShared!=(syncMode.SelectedIndex==1) ||
+                remoteRows.SelectedItem is not DraftSyncRow row)
             {
                 syncStatus.Text="Prvo preuzmite nacrt i odaberite stavku.";
                 return;
@@ -825,11 +849,11 @@ public partial class MainWindow : Window
             {
                 await AuthenticatedDraftSync.PushCurrentPriceAsync(site.Text,syncUsername.Text,
                     syncPassword.Password,remoteDraft.Revision,row,newValue,
-                    cancellationToken:lifetime.Token);
+                    cancellationToken:lifetime.Token,sharedPhp:draftShared);
                 if(lifetime.IsCancellationRequested || _activePage!="Sinkronizacija")return;
                 remoteDraft=null;
                 remoteRows.Items.Clear();
-                syncStatus.Text="Aktualna cijena spremljena u WordPress nacrt. Preuzmite novu verziju prije sljedeće promjene; javni cjenik nije objavljen.";
+                syncStatus.Text="Aktualna cijena spremljena u BAZNA nacrt. Preuzmite novu verziju prije sljedeće promjene; javni cjenik nije objavljen.";
             }
             catch(DraftSyncConflictException)
             {
@@ -851,13 +875,14 @@ public partial class MainWindow : Window
         }));
         outer.Children.Add(U.Card("Sigurna razmjena radnog nacrta",
             U.Muted("Pristupni podaci se ne spremaju. Sukob izmjena se odbija."),
-            U.Field("WordPress korisničko ime",syncUsername),
-            U.Field("Aplikacijska lozinka (WordPress → Profil)",syncPassword),
-            U.Field("Stavka iz WordPress nacrta",remoteRows),
+            U.Field("Platforma",syncMode),
+            U.Field("Korisničko ime (samo WordPress)",syncUsername),
+            U.Field("Aplikacijska lozinka ili token sinkronizacije",syncPassword),
+            U.Field("Stavka iz privatnog nacrta",remoteRows),
             U.Field("Nova maloprodajna cijena",remotePrice),
             syncActions,syncStatus));
         outer.Children.Add(U.Card("Automatska objava i sinkronizacija",
-            U.Muted("Sinkronizacija nacrta nije javna objava. Objavu potvrdite u WordPressu."),
+            U.Muted("Sinkronizacija nacrta nije javna objava. Objavu potvrdite u administraciji povezane platforme."),
             U.Action("Službeni WordPress dodatak",()=>
                 OpenUrl("https://wordpress.org/plugins/brendigo-sidrena-cijena/"))));
         return outer;

@@ -338,6 +338,17 @@ try
     generationPayload["publication_revision"]="invalid";
     MustThrowType<InvalidDataException>(()=>OfficialPluginDiscovery.Parse(
         System.Text.Encoding.UTF8.GetBytes(generationPayload.ToJsonString()),endpoint));
+    var sharedDraftJson=System.Text.Json.JsonSerializer.Serialize(new {
+        schema=1, mode="price_draft", revision=new string('a',64),
+        rows=new[]{new {id="sku-a",collection="products",outlet="RI-01",naziv="Proizvod",
+            sku="SKU",maloprodajna_cijena="12,50"}}});
+    var sharedDraft=AuthenticatedDraftSync.Parse(System.Text.Encoding.UTF8.GetBytes(sharedDraftJson),true);
+    Expect(sharedDraft.Rows.Single().Kind=="products" && sharedDraft.Rows.Single().Outlet=="RI-01",
+        "Shared CMS private draft uses stable collection and outlet identity");
+    Expect(AuthenticatedDraftSync.Endpoint("https://sidrena.example.hr/trgovina",true).AbsolutePath==
+        "/trgovina/bazna/v1/sync/draft","Shared CMS private endpoint is explicitly selected");
+    MustThrowType<InvalidDataException>(()=>AuthenticatedDraftSync.Parse(
+        System.Text.Encoding.UTF8.GetBytes(sharedDraftJson)));
     var discoveryCandidates=OfficialPluginDiscovery.Endpoints("https://sidrena.example.hr/trgovina");
     Expect(discoveryCandidates.Any(x=>x.AbsolutePath.EndsWith("/bazna/v1/cjenici")) &&
            discoveryCandidates.Any(x=>x.AbsolutePath.EndsWith("/apps/bazna/v1/cjenici")) &&
