@@ -24,11 +24,9 @@ import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.HelpOutline
 import androidx.compose.material.icons.outlined.Info
-import androidx.compose.material.icons.outlined.Language
 import androidx.compose.material.icons.outlined.Link
 import androidx.compose.material.icons.outlined.Logout
 import androidx.compose.material.icons.outlined.Public
-import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Store
 import androidx.compose.material.icons.outlined.Sync
 import androidx.compose.material3.Button
@@ -73,7 +71,7 @@ internal fun settingsSummary(
     selectedOutlet: String,
 ): SettingsSummary {
     val name = if (selectedOutlet.isBlank()) {
-        "Webshop"
+        "Glavni katalog"
     } else {
         data.index.outlets.firstOrNull { it.code == selectedOutlet }
             ?.name?.takeIf(String::isNotBlank)
@@ -94,8 +92,7 @@ internal fun settingsSummary(
 /**
  * BAZNA screen 11/12 — settings.
  *
- * The dark theme and Croatian text are current fixed app capabilities,
- * deliberately presented as information rather than inactive switches.
+ * Fixed theme and language do not need inactive settings rows.
  * The linked site, refresh, outlets, help, about and disconnect are real.
  */
 @Composable
@@ -285,24 +282,7 @@ fun SettingsPage(
             }
         }
 
-        SettingsSectionTitle("PRIKAZ")
-        SettingsGroup {
-            SettingsEntry(
-                icon = Icons.Outlined.Settings,
-                title = "Tema aplikacije",
-                subtitle = "Tamna tema",
-                onClick = null,
-            )
-            SettingsDivider()
-            SettingsEntry(
-                icon = Icons.Outlined.Language,
-                title = "Jezik aplikacije",
-                subtitle = "Hrvatski",
-                onClick = null,
-            )
-        }
-
-        SettingsSectionTitle("INFORMACIJE I PODRŠKA")
+         SettingsSectionTitle("INFORMACIJE I PODRŠKA")
         SettingsGroup {
             SettingsEntry(
                 icon = Icons.Outlined.HelpOutline,
@@ -314,7 +294,7 @@ fun SettingsPage(
             SettingsEntry(
                 icon = Icons.Outlined.Info,
                 title = "O aplikaciji",
-                subtitle = "BAZNA " + BuildConfig.VERSION_NAME + " · by Brendigo",
+                subtitle = "BAZNA " + BuildConfig.VERSION_NAME + " · Brendigo",
                 onClick = onAbout,
             )
         }

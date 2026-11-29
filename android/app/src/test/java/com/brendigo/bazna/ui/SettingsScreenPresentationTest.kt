@@ -42,13 +42,13 @@ class SettingsScreenPresentationTest {
     @Test fun outletNameMustBeResolvedFromActualPublishedCode() {
         assertEquals("Rijeka", settingsSummary(catalog(), "rijeka").outletName)
         assertEquals("Opatija", settingsSummary(catalog(), "opatija").outletName)
-        assertEquals("Webshop", settingsSummary(catalog(), "").outletName)
+        assertEquals("Glavni katalog", settingsSummary(catalog(), "").outletName)
     }
 
     @Test fun unknownOutletIsNotSilentlyPresentedAsWebshop() {
         val summary = settingsSummary(catalog(), "unknown-outlet")
         assertEquals("Poslovnica nije dostupna", summary.outletName)
-        assertFalse(summary.outletName == "Webshop")
+        assertFalse(summary.outletName == "Glavni katalog")
     }
 
     @Test fun unpublishedMetadataIsMarkedUnavailableNotInvented() {

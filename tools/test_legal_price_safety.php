@@ -23,6 +23,11 @@ function get_post_meta( $id, $key, $single ) {
 	return isset( $sidrena_dates[ $id ] ) ? $sidrena_dates[ $id ] : '';
 }
 function delete_option( $key ) {
+	$GLOBALS['deleted_options'][] = $key;
+	return true;
+}
+function delete_transient( $key ) {
+	$GLOBALS['deleted_transients'][] = $key;
 	return true;
 }
 function wp_clear_scheduled_hook( $hook ) {
@@ -58,3 +63,20 @@ $legacy = Brendigo_Sidrena_Cijena_Activator::process_batch( 1, true );
 legal_safety_assert( ! empty( $legacy['blocked'] ) && 0 === $legacy['written'] && true === $legacy['done'], 'Queued legacy mass snapshots are blocked without changing stored values' );
 
 fwrite( STDOUT, "PASS: SIDRENA historic-price evidence, reference dates and legacy snapshot safety\n" );
+
+$legacyBlocked = Brendigo_Sidrena_Cijena_Activator::fast_fill( false );
+legal_safety_assert( ! empty( $legacyBlocked['blocked'] ) && 0 === $legacyBlocked['written'], 'Legacy SQL autofill stays blocked' );
+$legacyPage = Brendigo_Sidrena_Cijena_Activator::fill_page( 1, 250, false, '02.05.2025.' );
+legal_safety_assert( ! empty( $legacyPage['blocked'] ) && 0 === $legacyPage['written'], 'Legacy page autofill stays blocked' );
+
+$GLOBALS['deleted_options'] = array();
+$GLOBALS['deleted_transients'] = array();
+define( 'WP_UNINSTALL_PLUGIN', true );
+require __DIR__ . '/../wordpress/brendigo-sidrena-cijena/uninstall.php';
+$preserved = array('sidrena_cijena_settings', 'sidrena_cijena_catalog', 'sidrena_cijena_poslovnice',
+    'sidrena_cijena_upit', 'sidrena_cijena_public_xml', 'sidrena_cijena_publication_history',
+    'sidrena_cijena_automation_state', 'sidrena_cijena_pending_publication',
+    'brendigo_sidrena_cijena_migration_version', 'sidrena_cijena_runtime_version');
+legal_safety_assert( array_intersect( $preserved, $GLOBALS['deleted_options'] ) === array(), 'Uninstall preserves merchant data and publication history' );
+legal_safety_assert( count($GLOBALS['deleted_options']) === 8 && count($GLOBALS['deleted_transients']) === 5, 'Only obsolete execution state removed' );
+fwrite( STDOUT, "PASS: non-destructive uninstall and blocked legacy autofill\n" );
