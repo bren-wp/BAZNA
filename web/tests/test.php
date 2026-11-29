@@ -76,6 +76,21 @@ putenv('BAZNA_MAIN_STORE_CODE=001');
 $firstPlace = $placeCore->publish(true, true);
 $oldName = $placeCore->officialFilename('proizvodi', 'csv');
 $oldBody = $placeCore->officialCsv('proizvodi');
+$oldXml = $placeCore->officialXml('proizvodi');
+check(count($firstPlace['official_exports']['files']) === 8 &&
+    $firstPlace['official_exports']['files']['proizvodi:csv:']['body'] === $oldBody &&
+    $firstPlace['official_exports']['files']['proizvodi:xml:']['body'] === $oldXml,
+    'Strict snapshot stores exact CSV and XML bytes for all locations');
+$brokenExport = $firstPlace;
+$brokenExport['official_exports']['files']['proizvodi:csv:']['body'] .= 'changed';
+$blocked = false;
+try { $placeCore->officialCsv('proizvodi', '', $brokenExport); } catch (RuntimeException $ignored) { $blocked = true; }
+check($blocked, 'A damaged export is rejected without regenerating bytes');
+$missingExport = $firstPlace;
+unset($missingExport['official_exports']['files']['proizvodi:xml:']);
+$blocked = false;
+try { $placeCore->officialXml('proizvodi', '', $missingExport); } catch (RuntimeException $ignored) { $blocked = true; }
+check($blocked, 'Missing frozen export cannot fall back to new serializer');
 check(str_contains($oldName, 'webshop_rijeka-1_001_ROBA_'), 'Strict publication stores actual main place metadata');
 putenv('BAZNA_MAIN_STORE_ADDRESS=Rijeka 3');
 check($placeCore->officialFilename('proizvodi', 'csv') === $oldName,
@@ -92,8 +107,9 @@ check($placeCore->officialFilename('proizvodi', 'csv', '', $firstPlace) === $old
 $placeEntry = $placeCore->read('archive.json')['versions'][0];
 check($placeEntry['snapshot_sha256'] === Core::draftRevision($firstPlace),
     'New archive retains publication checksum');
-check($placeCore->officialArchive($placeEntry['id'], 'proizvodi', 'csv')['body'] === $oldBody,
-    'Verified archive keeps original price payload');
+check($placeCore->officialArchive($placeEntry['id'], 'proizvodi', 'csv')['body'] === $oldBody &&
+    $placeCore->officialArchive($placeEntry['id'], 'proizvodi', 'xml')['body'] === $oldXml,
+    'Verified archive keeps both original price payloads');
 $changed = $firstPlace;
 $changed['products'][0]['maloprodajna_cijena'] = '99,00';
 $placeCore->write($placeEntry['file'], $changed);
@@ -108,6 +124,13 @@ check($blocked && $placeCore->read('published.json') === $secondPlace,
 $placeCore->write($placeEntry['file'], $firstPlace);
 check($placeCore->archiveSnapshot($placeEntry['id']) === $firstPlace &&
     count($placeCore->archives()) > 0, 'Restoring original archive recovers access');
+$placeKey = random_bytes(32);
+$placeCore->createIndependentBackup($root . '/place-backup', $placeKey);
+Core::restoreIndependentBackup($root . '/place-backup', $root . '/place-restored', $placeKey, 'https://primjer.hr');
+$placeRestored = new Core($root . '/place-restored', 'https://primjer.hr');
+check($placeRestored->officialArchive($placeEntry['id'], 'proizvodi', 'csv')['body'] === $oldBody &&
+    $placeRestored->officialArchive($placeEntry['id'], 'proizvodi', 'xml')['body'] === $oldXml,
+    'Encrypted restore retains identical official export bytes');
 putenv('BAZNA_MAIN_STORE_TYPE');
 putenv('BAZNA_MAIN_STORE_ADDRESS');
 putenv('BAZNA_MAIN_STORE_CODE');

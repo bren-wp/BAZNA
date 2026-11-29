@@ -90,7 +90,7 @@ final class AdminCatalog
                 self::input('kriteriji', 'Kriteriji određivanja cijene', $row, 'text', true);
             $selected = (string) ($row['outlet'] ?? '');
             $html .= '<label class="bazna-field">Poslovnica<select name="row[outlet]">';
-            $html .= '<option value="">Webshop</option>';
+            $html .= '<option value="">Glavni katalog</option>';
             foreach ($outlets as $outlet) {
                 $code = (string) ($outlet['code'] ?? '');
                 $html .= '<option value="' . Core::esc($code) . '"' .
@@ -134,7 +134,7 @@ final class AdminCatalog
         }
         $html .= '<label class="bazna-field">Poslovnica<select name="row[outlet]">';
         $selected = (string) ($row['outlet'] ?? '');
-        $html .= '<option value="">Webshop / sve</option>';
+        $html .= '<option value="">Glavni katalog</option>';
         foreach ($outlets as $outlet) {
             $code = (string) ($outlet['code'] ?? '');
             $html .= '<option value="' . Core::esc($code) . '"' . ($code === $selected ? ' selected' : '') .

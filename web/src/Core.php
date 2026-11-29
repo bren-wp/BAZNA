@@ -536,6 +536,7 @@ final class Core
             $names = ['draft.json', 'published.json', 'archive.json', 'legal-exemptions.json'];
             // Never make a verified copy of a corrupt advisory register.
             $this->exemptionRegister();
+            $this->verifyStoredExports($this->read('published.json'));
             foreach ($this->read('archive.json')['versions'] ?? [] as $entry) {
                 $id = $entry['id'] ?? '';
                 if (!is_string($id) || !preg_match('/^[0-9]{14}-[a-f0-9]{12}$/D', $id) ||
@@ -937,6 +938,7 @@ final class Core
             !hash_equals($intent['before'], self::draftRevision($this->read($archive))))) {
             throw new RuntimeException('Izvorni arhivski cjenik nije potvrđen.');
         }
+        $this->verifyStoredExports($next);
         // Index is installed first, so a newly visible publication always has
         // a reachable predecessor. Replaying these writes is idempotent.
         $this->write('archive.json', $history);
@@ -988,7 +990,7 @@ final class Core
                             $first = $missing[0];
                             throw new RuntimeException(
                                 'Objava službenog cjenika za ' . $kind . ' / ' .
-                                ($outlet !== '' ? $outlet : 'webshop') .
+                                ($outlet !== '' ? $outlet : 'glavni katalog') .
                                 ': nedostaje ' . $first['field'] . ' u retku ' . $first['row'] . '.'
                             );
                         }
@@ -1008,9 +1010,17 @@ final class Core
                 array_intersect_key($existing, $catalog) === $catalog &&
                 ($existing['official_identity'] ?? '') === $identity &&
                 ($existing['official_main_store'] ?? null) === $mainStore) {
+                $this->verifyStoredExports($existing);
                 return $existing;
             }
             $timestamp = gmdate('c');
+            $this->verifyStoredExports($existing);
+            // Complete the next snapshot before touching archive files.
+            $catalog['published_at'] = $timestamp;
+            $catalog['publication_sequence'] = max(1, (int) ($existing['publication_sequence'] ?? 0) + 1);
+            $catalog['official_identity'] = $identity;
+            if ($mainStore !== null) $catalog['official_main_store'] = $mainStore;
+            if ($requireOfficial) $catalog = $this->freezeOfficialExports($catalog);
             // Retain archives indefinitely until merchant-supervised legal
             // retention review. Prevent two concurrent publishes from losing
             // one archive-index update.
@@ -1028,11 +1038,6 @@ final class Core
                 ]);
                 $history['versions'] = $versions;
             }
-            $catalog['published_at'] = $timestamp;
-            // Monotonic per-store publication sequence, retained with each snapshot.
-            $catalog['publication_sequence'] = max(1, (int) ($existing['publication_sequence'] ?? 0) + 1);
-            $catalog['official_identity'] = $identity;
-            if ($mainStore !== null) $catalog['official_main_store'] = $mainStore;
             $this->write('publication-next.json', $catalog);
             $this->write('publication-history.json', $history);
             $this->write('publication-pending.json', [
@@ -1397,6 +1402,92 @@ final class Core
      * Build the HTTP filename and payload from one atomic published snapshot.
      * A concurrent publication must never pair an old filename with new prices.
      */
+
+    /**
+     * New official generations retain the exact delivered UTF-8 bytes.
+     * Legacy snapshots without a bundle continue using their original API.
+     * A present but invalid bundle must never silently fall back to rendering.
+     */
+    private function storedOfficial(array $snapshot, string $kind, string $format, string $outlet): ?array
+    {
+        if (!isset(self::OFFICIAL_FIELDS[$kind]) || !in_array($format, ['csv', 'xml'], true) ||
+            !in_array($outlet, array_merge([''], array_column($snapshot['outlets'] ?? [], 'code')), true)) {
+            throw new InvalidArgumentException('Nepodržana vrsta cjenika ili poslovnica.');
+        }
+        if (!array_key_exists('official_exports', $snapshot)) return null;
+        $bundle = $snapshot['official_exports'];
+        $key = $kind . ':' . $format . ':' . $outlet;
+        $entry = is_array($bundle) && ($bundle['schema'] ?? null) === 1
+            ? ($bundle['files'][$key] ?? null) : null;
+        if (!is_array($entry) || !is_string($entry['filename'] ?? null) ||
+            !preg_match('/^[A-Za-z0-9_-]{1,1024}\.' . $format . '$/D', $entry['filename']) ||
+            !is_string($entry['body'] ?? null) || !is_string($entry['sha256'] ?? null) ||
+            !hash_equals(hash('sha256', $entry['filename'] . "\0" . $entry['body']), $entry['sha256'])) {
+            throw new RuntimeException('Integritet spremljene službene datoteke nije potvrđen.');
+        }
+        return $entry;
+    }
+
+    private function verifyStoredExports(array $snapshot): void
+    {
+        if (!array_key_exists('official_exports', $snapshot)) return;
+        $count = 0;
+        foreach (array_merge([''], array_column($snapshot['outlets'] ?? [], 'code')) as $outlet) {
+            foreach (self::KINDS as $kind) {
+                foreach (['csv', 'xml'] as $format) {
+                    $this->storedOfficial($snapshot, $kind, $format, $outlet);
+                    ++$count;
+                }
+            }
+        }
+        if (count($snapshot['official_exports']['files']) !== $count) {
+            throw new RuntimeException('Neispravan popis spremljenih službenih datoteka.');
+        }
+    }
+
+    private function officialAvailable(array $snapshot, string $kind, string $outlet): bool
+    {
+        if (!isset($snapshot['published_at'])) return false;
+        try {
+            if (array_key_exists('official_exports', $snapshot)) {
+                return $this->storedOfficial($snapshot, $kind, 'csv', $outlet) !== null &&
+                    $this->storedOfficial($snapshot, $kind, 'xml', $outlet) !== null;
+            }
+            if (($snapshot['official_identity'] ?? $this->officialIdentity()) === '' ||
+                $this->officialMissing($kind, $outlet, $snapshot) !== []) return false;
+            $this->officialFilename($kind, 'csv', $outlet, $snapshot);
+            return true;
+        } catch (\Throwable $error) {
+            return false;
+        }
+    }
+
+    /** Serialize once, before installing a publication intent or archive index. */
+    private function freezeOfficialExports(array $snapshot): array
+    {
+        $files = [];
+        foreach (array_merge([''], array_column($snapshot['outlets'], 'code')) as $outlet) {
+            foreach (self::KINDS as $kind) {
+                foreach (['csv', 'xml'] as $format) {
+                    $filename = $this->officialFilename($kind, $format, $outlet, $snapshot);
+                    $body = $format === 'csv' ? $this->officialCsv($kind, $outlet, $snapshot)
+                        : $this->officialXml($kind, $outlet, $snapshot);
+                    $key = $kind . ':' . $format . ':' . $outlet;
+                    $files[$key] = ['filename' => $filename, 'body' => $body,
+                        'sha256' => hash('sha256', $filename . "\0" . $body)];
+                }
+            }
+        }
+        $snapshot['official_exports'] = ['schema' => 1, 'files' => $files];
+        $this->verifyStoredExports($snapshot);
+        // Existing bounded JSON storage/backup limit. Failure preserves both
+        // the complete draft and previous published generation.
+        if (strlen(json_encode($snapshot, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR)) > 8 * 1024 * 1024) {
+            throw new RuntimeException('Službeni cjenik prelazi kapacitet pohrane. Nacrt je sačuvan.');
+        }
+        return $snapshot;
+    }
+
     public function officialPublication(string $kind, string $format, string $outlet = ''): array
     {
         $snapshot = $this->read('published.json');
@@ -1417,6 +1508,8 @@ final class Core
             throw new InvalidArgumentException('Neispravna vrsta cjenika.');
         }
         $published = $snapshot ?? $this->read('published.json');
+        $stored = $this->storedOfficial($published, $kind, $format, $outlet);
+        if ($stored !== null) return $stored['filename'];
         $id = (string) ($published['official_identity'] ?? $this->officialIdentity());
         if ($id === '') throw new \RuntimeException('Konfigurirajte OIB ili matični broj.');
         $date = (new \DateTimeImmutable((string) ($published['published_at'] ?? 'now')))
@@ -1468,6 +1561,9 @@ final class Core
 
     public function officialCsv(string $kind, string $outlet = '', ?array $snapshot = null): string
     {
+        $snapshot ??= $this->read('published.json');
+        $stored = $this->storedOfficial($snapshot, $kind, 'csv', $outlet);
+        if ($stored !== null) return $stored['body'];
         $rows = $this->officialRows($kind, $outlet, $snapshot);
         $f = fopen('php://temp', 'w+');
         if (!$f) throw new \RuntimeException('CSV nije dostupan.');
@@ -1485,6 +1581,9 @@ final class Core
 
     public function officialXml(string $kind, string $outlet = '', ?array $snapshot = null): string
     {
+        $snapshot ??= $this->read('published.json');
+        $stored = $this->storedOfficial($snapshot, $kind, 'xml', $outlet);
+        if ($stored !== null) return $stored['body'];
         $rows = $this->officialRows($kind, $outlet, $snapshot);
         $dom = new \DOMDocument('1.0', 'UTF-8');
         $dom->formatOutput = true;
@@ -1668,12 +1767,7 @@ final class Core
         $feeds = [];
         $officialFeeds = [];
         foreach (self::KINDS as $kind) {
-            $ready = isset($published['published_at']) && $this->officialIdentity() !== '' &&
-                $this->officialMissing($kind, '', $published) === [];
-            if ($ready) {
-                try { $this->officialFilename($kind, 'csv', '', $published); }
-                catch (\Throwable $error) { $ready = false; }
-            }
+            $ready = $this->officialAvailable($published, $kind, '');
             $officialFeeds[$kind] = [
                 'csv' => $ready ? $base . '/bazna/v1/sluzbeni/' . $kind . '/csv' : '',
                 'xml' => $ready ? $base . '/bazna/v1/sluzbeni/' . $kind . '/xml' : '',
@@ -1700,12 +1794,7 @@ final class Core
             }
             $o['official_feeds'] = [];
             foreach (self::KINDS as $kind) {
-                $ready = isset($published['published_at']) && $this->officialIdentity() !== '' &&
-                    $this->officialMissing($kind, $outlet['code'], $published) === [];
-                if ($ready) {
-                    try { $this->officialFilename($kind, 'csv', $outlet['code'], $published); }
-                    catch (\Throwable $error) { $ready = false; }
-                }
+                $ready = $this->officialAvailable($published, $kind, $outlet['code']);
                 $o['official_feeds'][$kind] = [
                     'csv' => $ready ? $officialFeeds[$kind]['csv'] ?: $base . '/bazna/v1/sluzbeni/' . $kind . '/csv' : '',
                     'xml' => $ready ? $officialFeeds[$kind]['xml'] ?: $base . '/bazna/v1/sluzbeni/' . $kind . '/xml' : '',
@@ -1775,6 +1864,7 @@ final class Core
                 throw new RuntimeException('Integritet arhivskog cjenika nije potvrđen.');
             }
         }
+        $this->verifyStoredExports($snapshot);
         return $snapshot;
     }
 
@@ -1868,7 +1958,7 @@ final class Core
                     // for at least 15 days after replacement (we retain longer).
                     $actualOutlet = $location === 'webshop' ? '' : $location;
                     if (!empty($snapshot['official_identity']) &&
-                        $this->officialMissing($kind, $actualOutlet, $snapshot) === []) {
+                        $this->officialAvailable($snapshot, $kind, $actualOutlet)) {
                         foreach (['csv', 'xml'] as $format) {
                             try {
                                 $this->officialFilename($kind, $format, $actualOutlet, $snapshot);
