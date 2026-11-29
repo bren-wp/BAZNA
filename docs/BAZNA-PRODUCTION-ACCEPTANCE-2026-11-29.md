@@ -118,3 +118,7 @@ Existing public routes, storage schemas and package identity are intentionally p
 - Not a live price apply or transactional Woo rollback engine. Intent retention, native UI/client integration, authorization on actual Woo installations, independent authenticated backups of intents and atomic live-price writes remain open. No new release or version bump yet.
 
 - Hardening: use SQL insert-only semantics rather than WordPress add_option upsert, invalidate caches, and checksum the entire intent. Corruption test covers changed proposed price. Checksums are not an independent anti-rollback anchor. Real database concurrency and WordPress Plugin Check acceptance still required.
+
+## WordPress persistent legal review
+- Adds authenticated HTTPS standalone WordPress legal-review GET/POST, separate row/obligation journals with SHA-256 chain, exact row revision, operator and time, bounded typed facts, insert-only first write and byte-exact SQL CAS append. Private no-store response, recent 20 events, 500-event limit per obligation/row; no catalog or feed write, no automatic exemption. Regression fixtures exercise stale appends, separate obligations and damaged evidence.
+- Excludes Woo stores until native product identity/evidence integration; no native UI or independent automated witness, complete backup, or real DB concurrency acceptance yet. WooCommerce live apply remains gated: native price persistence and external writers cannot be treated as atomically coordinated without testing. PR #250 merged; target next release 1.5.27.

@@ -37,6 +37,7 @@ class SyncRequest {
     public function __construct( $data, $route = array() ) { $this->body = json_encode( $data ); $this->route = $route; }
     public function get_header( $key ) { return strlen( $this->body ); }
     public function get_body() { return $this->body; }
+    public function get_url_params() { return $this->route; }
     public function get_param( $name ) { return $this->route[$name] ?? json_decode( $this->body, true )[$name] ?? null; }
 }
 class Brendigo_Sidrena_Cijena_Plugin {
@@ -78,6 +79,16 @@ class SyncDb {
     public function prepare( $sql, ...$args ) { return json_encode( $args ); }
     public function query( $encoded ) {
         $args = json_decode( $encoded, true );
+        if ( is_array( $args ) && strpos( $args[0], 'bazna_legal_review_v1_' ) === 0 ) {
+            if ( isset( $GLOBALS['woo_intents'][$args[0]] ) ) return 0;
+            $GLOBALS['woo_intents'][$args[0]] = unserialize( $args[1], ['allowed_classes' => false] );
+            return 1;
+        }
+        if ( is_array( $args ) && isset($args[1]) && strpos( $args[1], 'bazna_legal_review_v1_' ) === 0 ) {
+            if ( !isset($GLOBALS['woo_intents'][$args[1]]) || serialize($GLOBALS['woo_intents'][$args[1]]) !== $args[2] ) return 0;
+            $GLOBALS['woo_intents'][$args[1]] = unserialize($args[0], ['allowed_classes' => false]);
+            return 1;
+        }
         if ( is_array( $args ) && strpos( $args[0], 'bazna_woo_intent_v1_' ) === 0 ) {
             if ( isset( $GLOBALS['woo_intents'][$args[0]] ) ) return 0;
             $GLOBALS['woo_intents'][$args[0]] = unserialize( $args[1], ['allowed_classes' => false] );
@@ -128,6 +139,7 @@ function get_current_user_id() { return 11; }
 function maybe_serialize( $value ) { return serialize( $value ); }
 function is_wp_error( $value ) { return $value instanceof WP_Error; }
 require_once __DIR__ . '/../wordpress/brendigo-sidrena-cijena/includes/class-sync-draft.php';
+require_once __DIR__ . '/../wordpress/brendigo-sidrena-cijena/includes/class-legal.php';
 
 $sync = 'Brendigo_Sidrena_Cijena_Sync_Draft';
 $sync::register();
@@ -222,3 +234,30 @@ $GLOBALS['woo_intents'][$storedKey] = $storedIntent;
 $GLOBALS['sync_manager'] = false;
 sync_check($sync::read_woo_intent(new SyncRequest([], $route)) instanceof WP_Error, 'Intent recovery requires permissions');
 echo "PASS: BAZNA private sync, source revisions, immutable Woo intent and recovery\n";
+
+$GLOBALS['sync_woo'] = false;
+$GLOBALS['sync_manager'] = true;
+$GLOBALS['sync_rows'] = [['id' => '1', 'naziv' => 'Roba', 'cijena_redovna' => '12,00']];
+$route = ['id' => '1', 'obligation' => 'display'];
+$state = $sync::read_legal_review(new SyncRequest([], $route))->data;
+$input = ['row_revision' => $state['row_revision'], 'register_head' => $state['register_head'],
+    'facts' => ['reason' => 'none', 'evidence' => 'Provjera dokumentacije trgovca', 'consumer_offer' => true]];
+$record = $sync::record_legal_review(new SyncRequest($input, $route));
+sync_check($record instanceof SyncResponse && $record->data['sequence'] === 1 &&
+    $record->data['status'] === 'required' && $record->data['may_omit_from_feed'] === false, 'Private legal assessment saved');
+sync_check($sync::record_legal_review(new SyncRequest($input, $route)) instanceof WP_Error, 'Stale register append rejected');
+$input['register_head'] = $record->data['register_head'];
+$second = $sync::record_legal_review(new SyncRequest($input, $route));
+sync_check($second instanceof SyncResponse && $second->data['sequence'] === 2, 'CAS append preserves both events');
+$publication = $sync::read_legal_review(new SyncRequest([], ['id'=>'1','obligation'=>'publication']));
+sync_check($publication->data['sequence'] === 0, 'Display and publication separate');
+$GLOBALS['sync_rows'][0]['cijena_redovna'] = '15,00';
+sync_check($sync::read_legal_review(new SyncRequest([], $route))->data['status'] === 'stale_review_required', 'Changed row requires new review');
+$key = 'bazna_legal_review_v1_1_display';
+$original = $GLOBALS['woo_intents'][$key];
+$GLOBALS['woo_intents'][$key]['events'][0]['facts']['evidence'] = 'Izmjena';
+sync_check($sync::read_legal_review(new SyncRequest([], $route)) instanceof WP_Error, 'Corrupt legal evidence rejected');
+$GLOBALS['woo_intents'][$key] = $original;
+$GLOBALS['sync_manager'] = false;
+sync_check($sync::read_legal_review(new SyncRequest([], $route)) instanceof WP_Error, 'Private register requires authorization');
+echo "PASS: standalone WordPress persistent legal review and atomic append\n";

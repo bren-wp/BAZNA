@@ -11,6 +11,18 @@ final class Brendigo_Sidrena_Cijena_Sync_Draft {
     const MAX_ROWS = 5000;
 
     public static function register() {
+        register_rest_route( 'brendigo-bazna/v1', '/sync/legal-review/(?P<id>[1-9][0-9]{0,11})/(?P<obligation>display|publication)', array(
+            array(
+                'methods' => WP_REST_Server::READABLE,
+                'callback' => array( __CLASS__, 'read_legal_review' ),
+                'permission_callback' => array( __CLASS__, 'authorize' ),
+            ),
+            array(
+                'methods' => WP_REST_Server::CREATABLE,
+                'callback' => array( __CLASS__, 'record_legal_review' ),
+                'permission_callback' => array( __CLASS__, 'authorize' ),
+            ),
+        ) );
         register_rest_route( 'brendigo-bazna/v1', '/sync/woo-intent/(?P<id>[1-9][0-9]{0,11})/(?P<intent>[a-f0-9]{32})', array(
             array(
                 'methods' => WP_REST_Server::READABLE,
@@ -223,6 +235,147 @@ final class Brendigo_Sidrena_Cijena_Sync_Draft {
             return new WP_Error( 'bazna_woo_intent_reuse', 'Oznaka nacrta već pripada drugom zahtjevu ili spremanje nije potvrđeno.', array( 'status' => 409 ) );
         }
         return self::woo_intent_response( $existing, $snapshot );
+    }
+
+
+    /**
+     * Private advisory register for standalone WordPress rows.
+     * Each row/obligation has a separate append-only logical history.
+     * Atomic CAS protects the history against competing BAZNA writers.
+     * No price or publication change is performed by either endpoint.
+     */
+    private static function legal_review_state( $request ) {
+        $permission = self::authorize( $request );
+        if ( true !== $permission ) return $permission;
+        $params = $request->get_url_params();
+        $id = $params['id'] ?? '';
+        $obligation = $params['obligation'] ?? '';
+        if ( ! is_string( $id ) || ! preg_match( '/^[1-9][0-9]{0,11}$/D', $id ) ||
+            ! in_array( $obligation, array( 'display', 'publication' ), true ) ) {
+            return new WP_Error( 'bazna_legal_subject', 'Neispravna stavka ili obveza.', array( 'status' => 400 ) );
+        }
+        wp_cache_delete( Brendigo_Sidrena_Cijena_Catalog::OPTION_KEY, 'options' );
+        wp_cache_delete( 'alloptions', 'options' );
+        $catalog = Brendigo_Sidrena_Cijena_Catalog::instance();
+        $catalog->refresh_for_sync();
+        $matches = array_values( array_filter( $catalog->all(), static function( $row ) use ( $id ) {
+            return (string) ( $row['id'] ?? '' ) === $id;
+        } ) );
+        if ( count( $matches ) !== 1 ) return new WP_Error( 'bazna_legal_missing', 'Stavka nije dostupna ili nije jedinstvena.', array( 'status' => 409 ) );
+        $row_revision = self::revision( $matches );
+        $key = 'bazna_legal_review_v1_' . $id . '_' . $obligation;
+        wp_cache_delete( $key, 'options' );
+        wp_cache_delete( 'notoptions', 'options' );
+        $stored = get_option( $key, null );
+        $register = null === $stored ? array( 'schema' => 1, 'events' => array(), 'head' => str_repeat( '0', 64 ) ) : $stored;
+        if ( ! is_array( $register ) || ( $register['schema'] ?? null ) !== 1 ||
+            ! is_array( $register['events'] ?? null ) || count( $register['events'] ) > 500 ) {
+            return new WP_Error( 'bazna_legal_corrupt', 'Integritet registra nije potvrđen.', array( 'status' => 503 ) );
+        }
+        $head = str_repeat( '0', 64 );
+        $sequence = 0;
+        foreach ( $register['events'] as $event ) {
+            if ( ! is_array( $event ) ) return new WP_Error( 'bazna_legal_corrupt', 'Neispravan zapis registra.', array( 'status' => 503 ) );
+            $unsigned = $event;
+            $hash = $unsigned['hash'] ?? '';
+            unset( $unsigned['hash'] );
+            if ( ( $event['sequence'] ?? null ) !== ++$sequence || ( $event['previous'] ?? null ) !== $head ||
+                ( $event['id'] ?? null ) !== $id || ( $event['obligation'] ?? null ) !== $obligation ||
+                ! is_string( $hash ) || ! hash_equals( $hash, hash( 'sha256', wp_json_encode( $unsigned, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES ) ) ) ) {
+                return new WP_Error( 'bazna_legal_corrupt', 'Integritet registra nije potvrđen.', array( 'status' => 503 ) );
+            }
+            $head = $hash;
+        }
+        if ( ( $register['head'] ?? null ) !== $head ) return new WP_Error( 'bazna_legal_corrupt', 'Neispravna kontrolna vrijednost.', array( 'status' => 503 ) );
+        return array( 'id' => $id, 'obligation' => $obligation, 'row_revision' => $row_revision,
+            'key' => $key, 'stored' => $stored, 'register' => $register );
+    }
+
+    private static function legal_review_response( $state ) {
+        $register = $state['register'];
+        $last = end( $register['events'] );
+        $status = ! $last ? 'review_required' :
+            ( $last['row_revision'] === $state['row_revision'] ? $last['assessment']['status'] : 'stale_review_required' );
+        return self::no_store( array(
+            'schema' => 1, 'mode' => 'legal_review', 'id' => $state['id'], 'obligation' => $state['obligation'],
+            'row_revision' => $state['row_revision'], 'register_head' => $register['head'],
+            'sequence' => count( $register['events'] ), 'status' => $status,
+            'events' => array_slice( $register['events'], -20 ),
+            'may_omit_from_feed' => false, 'legal_compliance_certified' => false,
+        ) );
+    }
+
+    public static function read_legal_review( $request ) {
+        $state = self::legal_review_state( $request );
+        return is_wp_error( $state ) ? $state : self::legal_review_response( $state );
+    }
+
+    public static function record_legal_review( $request ) {
+        $state = self::legal_review_state( $request );
+        if ( is_wp_error( $state ) ) return $state;
+        $body = $request->get_body();
+        $input = is_string( $body ) && strlen( $body ) <= 8192 ? json_decode( $body, true ) : null;
+        if ( ! is_array( $input ) || count( $input ) !== 3 ||
+            ! is_string( $input['row_revision'] ?? null ) || ! is_string( $input['register_head'] ?? null ) ||
+            ! is_array( $input['facts'] ?? null ) ) {
+            return new WP_Error( 'bazna_legal_input', 'Neispravna procjena.', array( 'status' => 400 ) );
+        }
+        if ( ! hash_equals( $state['row_revision'], $input['row_revision'] ) ||
+            ! hash_equals( $state['register']['head'], $input['register_head'] ) ) {
+            return new WP_Error( 'bazna_legal_conflict', 'Stavka ili registar je izmijenjen. Ponovite pregled.', array( 'status' => 409 ) );
+        }
+        $facts = $input['facts'];
+        $text = array( 'reason', 'evidence', 'legal_act' );
+        $boolean = array( 'consumer_offer', 'merchant_website', 'price_determined_by_legal_act',
+            'restricted_consumer_group_or_payment', 'exclusive_individual_offer', 'consumer_specific_needs',
+            'not_objectively_comparable', 'standard_comparable_price_element', 'dynamic_formation',
+            'no_objectively_comparable_elements', 'cannot_link_elements_to_reference_date',
+            'price_displayed_on_machine', 'intermediary_channel_only', 'selling_or_advertising_merchant_products' );
+        foreach ( $facts as $name => $value ) {
+            if ( in_array( $name, $text, true ) ) {
+                if ( ! is_string( $value ) || strlen( $value ) > 800 || preg_match( '/[\x00-\x1f]/', $value ) ) {
+                    return new WP_Error( 'bazna_legal_fact', 'Neispravna činjenica.', array( 'status' => 400 ) );
+                }
+            } elseif ( ! in_array( $name, $boolean, true ) || ! is_bool( $value ) ) {
+                return new WP_Error( 'bazna_legal_fact', 'Neispravna činjenica.', array( 'status' => 400 ) );
+            }
+        }
+        if ( ! is_string( $facts['reason'] ?? null ) || trim( $facts['reason'] ) === '' ||
+            ! is_string( $facts['evidence'] ?? null ) || strlen( trim( $facts['evidence'] ) ) < 12 ||
+            count( $state['register']['events'] ) >= 500 ) {
+            return new WP_Error( 'bazna_legal_evidence', 'Potreban je dokumentirani dokaz ili pregled popunjenog registra.', array( 'status' => 400 ) );
+        }
+        $facts['item_id'] = $state['id'];
+        $facts['reviewed_for'] = $state['obligation'];
+        $assessment = Brendigo_Sidrena_Cijena_Legal::assessExemption( $facts, $state['obligation'] );
+        $register = $state['register'];
+        $event = array( 'sequence' => count( $register['events'] ) + 1, 'previous' => $register['head'],
+            'id' => $state['id'], 'obligation' => $state['obligation'], 'row_revision' => $state['row_revision'],
+            'operator_id' => get_current_user_id(), 'created_at' => gmdate( 'c' ),
+            'facts' => $facts, 'assessment' => $assessment );
+        $event['hash'] = hash( 'sha256', wp_json_encode( $event, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES ) );
+        $register['events'][] = $event;
+        $register['head'] = $event['hash'];
+        global $wpdb;
+        if ( null === $state['stored'] ) {
+            // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Atomic first insert; invalidate caches below.
+            $written = $wpdb->query( $wpdb->prepare(
+                "INSERT IGNORE INTO {$wpdb->options} (option_name, option_value, autoload) VALUES (%s, %s, %s)",
+                $state['key'], maybe_serialize( $register ), 'no'
+            ) );
+        } else {
+            // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Byte-exact CAS; invalidate caches below.
+            $written = $wpdb->query( $wpdb->prepare(
+                "UPDATE {$wpdb->options} SET option_value = %s WHERE option_name = %s AND BINARY option_value = BINARY %s",
+                maybe_serialize( $register ), $state['key'], maybe_serialize( $state['stored'] )
+            ) );
+        }
+        wp_cache_delete( $state['key'], 'options' );
+        wp_cache_delete( 'notoptions', 'options' );
+        wp_cache_delete( 'alloptions', 'options' );
+        if ( 1 !== $written ) return new WP_Error( 'bazna_legal_conflict', 'Spremanje nije potvrđeno. Ponovno preuzmite registar.', array( 'status' => 409 ) );
+        // Re-read the catalog so a concurrent price edit is reported as stale.
+        return self::read_legal_review( $request );
     }
 
     /** WP Application Passwords or nonce-authenticated sessions; always HTTPS. */
