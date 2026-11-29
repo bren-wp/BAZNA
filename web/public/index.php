@@ -162,8 +162,12 @@ try {
                         }
                     }
                 } elseif ($action === 'publish') {
-                    $core->publish();
-                    $message = 'Javni cjenici i arhiva su ažurirani.';
+                    try {
+                        $core->publish(true, true);
+                        $message = 'Javni cjenici i arhiva su ažurirani.';
+                    } catch (\RuntimeException $error) {
+                        $message = 'Objava nije izvršena. Nacrt i prethodni cjenik ostaju sačuvani. Provjerite obvezne podatke, dokaze i identifikaciju trgovca.';
+                    }
                 } else {
                     $collection = (string) ($_POST['collection'] ?? '');
                     $index = AdminCatalog::indexFromPost($_POST);

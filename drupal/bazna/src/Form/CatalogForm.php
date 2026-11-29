@@ -194,8 +194,13 @@ final class CatalogForm extends FormBase {
       $core->saveDraft($draft, $revision);
       $button = $form_state->getTriggeringElement();
       if (($button['#name'] ?? '') === 'publish') {
-        $core->publish();
-        $this->messenger()->addStatus('BAZNA: provjereni nacrt je javno objavljen.');
+        try {
+          $core->publish(TRUE, TRUE);
+          $this->messenger()->addStatus('BAZNA: provjereni nacrt je javno objavljen.');
+        }
+        catch (\RuntimeException $error) {
+          $this->messenger()->addWarning('BAZNA: nacrt je spremljen, ali objava nije izvršena. Provjerite obvezne podatke, dokaze i identifikaciju trgovca.');
+        }
       }
       else {
         if (getenv('BAZNA_AUTO_PUBLISH_VERIFIED') === '1') {

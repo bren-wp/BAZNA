@@ -968,7 +968,7 @@ final class Core
             $identity = $this->officialIdentity();
             if ($requireOfficial) {
                 if ($identity === '') {
-                    throw new RuntimeException('Automatska objava nije moguća bez valjanog OIB-a ili matičnog broja.');
+                    throw new RuntimeException('Objava službenog cjenika nije moguća bez valjanog OIB-a ili matičnog broja.');
                 }
                 foreach (array_merge([''], array_column($catalog['outlets'], 'code')) as $outlet) {
                     foreach (self::KINDS as $kind) {
@@ -976,7 +976,7 @@ final class Core
                         if ($missing !== []) {
                             $first = $missing[0];
                             throw new RuntimeException(
-                                'Automatska objava za ' . $kind . ' / ' .
+                                'Objava službenog cjenika za ' . $kind . ' / ' .
                                 ($outlet !== '' ? $outlet : 'webshop') .
                                 ': nedostaje ' . $first['field'] . ' u retku ' . $first['row'] . '.'
                             );

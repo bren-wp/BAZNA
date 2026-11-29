@@ -140,8 +140,12 @@ final class Bazna extends CMSPlugin implements SubscriberInterface
                     $core->saveDraft($catalog, $app->input->post->getString('expected_revision', ''));
                     $status = 'Nacrt je spremljen.';
                 } elseif ($action === 'publish') {
-                    $core->publish();
-                    $status = 'Cjenik je objavljen.';
+                    try {
+                        $core->publish(true, true);
+                        $status = 'Cjenik je objavljen.';
+                    } catch (\RuntimeException $error) {
+                        $status = 'Objava nije izvršena. Nacrt i prethodni cjenik ostaju sačuvani. Provjerite obvezne podatke, dokaze i identifikaciju trgovca.';
+                    }
                 } else {
                     if ($action === 'delete_item' &&
                         (string) ($_POST['delete_confirm'] ?? '') !== '1') {

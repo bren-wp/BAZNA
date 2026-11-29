@@ -446,6 +446,16 @@ check($recovery->read('published.json') === $next &&
     $recovery->archiveSnapshot($archiveId) === $old &&
     $recovery->read('archive.json') === $history,
     'Interrupted publication recovers once with original archive intact');
+// Manual and scheduled official publication share the strict boundary.
+$publishedBeforeStrict = $recovery->read('published.json');
+$historyBeforeStrict = $recovery->read('archive.json');
+$draftBeforeStrict = $recovery->read('draft.json');
+$blocked = false;
+try { $recovery->publish(true, true); } catch (RuntimeException $ignored) { $blocked = true; }
+check($blocked && $recovery->read('published.json') === $publishedBeforeStrict &&
+    $recovery->read('archive.json') === $historyBeforeStrict &&
+    $recovery->read('draft.json') === $draftBeforeStrict,
+    'Incomplete official publication preserves draft, published generation and archive');
 // Private exemption register: two obligations, append-only evidence and stale review.
 $state = $recovery->exemptionAssessmentStatus('products', 'recovery-a', '', 'display');
 $facts = ['reason' => 'regulated_price', 'evidence' => 'Dokumentirana odluka o cijeni',

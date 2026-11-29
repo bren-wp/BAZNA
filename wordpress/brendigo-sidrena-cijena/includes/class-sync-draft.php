@@ -11,6 +11,11 @@ final class Brendigo_Sidrena_Cijena_Sync_Draft {
     const MAX_ROWS = 5000;
 
     public static function register() {
+        register_rest_route( 'brendigo-bazna/v1', '/sync/woo-source/(?P<id>[1-9][0-9]{0,11})', array(
+            'methods' => WP_REST_Server::READABLE,
+            'callback' => array( __CLASS__, 'read_woo_source' ),
+            'permission_callback' => array( __CLASS__, 'authorize_woo' ),
+        ) );
         register_rest_route( 'brendigo-bazna/v1', '/sync/draft', array(
             array(
                 'methods' => WP_REST_Server::READABLE,
@@ -23,6 +28,62 @@ final class Brendigo_Sidrena_Cijena_Sync_Draft {
                 'permission_callback' => array( __CLASS__, 'authorize' ),
             ),
         ) );
+    }
+
+
+    /**
+     * Read-only WooCommerce source snapshot for a future staged price change.
+     * Raw source prices are NOT certified consumer retail prices. No live write.
+     */
+    public static function authorize_woo( $request = null ) {
+        if ( ! is_ssl() || ! Brendigo_Sidrena_Cijena_Plugin::current_user_can_manage() ) {
+            return new WP_Error( 'bazna_woo_forbidden', 'Potrebna je ovlaštena HTTPS prijava.', array( 'status' => 403 ) );
+        }
+        if ( ! Brendigo_Sidrena_Cijena_Plugin::woocommerce_active() || ! function_exists( 'wc_get_product' ) ) {
+            return new WP_Error( 'bazna_woo_unavailable', 'WooCommerce nije dostupan.', array( 'status' => 409 ) );
+        }
+        $id = $request ? $request->get_param( 'id' ) : null;
+        if ( ! is_scalar( $id ) || ! preg_match( '/^[1-9][0-9]{0,11}$/D', (string) $id ) ||
+            ! current_user_can( 'edit_post', (int) $id ) ) {
+            return new WP_Error( 'bazna_woo_forbidden', 'Stavka nije dostupna za pregled.', array( 'status' => 403 ) );
+        }
+        return true;
+    }
+
+    public static function read_woo_source( $request ) {
+        $permission = self::authorize_woo( $request );
+        if ( true !== $permission ) return $permission;
+        $product = wc_get_product( (int) $request->get_param( 'id' ) );
+        if ( ! $product instanceof WC_Product ||
+            ! $product->is_type( array( 'simple', 'variation' ) ) ||
+            'trash' === $product->get_status( 'edit' ) ) {
+            return new WP_Error( 'bazna_woo_unsupported', 'Stavka nije podržana za pripremu izmjene cijene.', array( 'status' => 409 ) );
+        }
+        $parent = (int) $product->get_parent_id( 'edit' );
+        if ( $parent > 0 && ! current_user_can( 'edit_post', $parent ) ) {
+            return new WP_Error( 'bazna_woo_forbidden', 'Stavka nije dostupna za pregled.', array( 'status' => 403 ) );
+        }
+        $source = array(
+            'id' => (string) $product->get_id(),
+            'parent_id' => (string) $parent,
+            'type' => $product->get_type(),
+            'name' => (string) $product->get_name( 'edit' ),
+            'currency' => (string) get_woocommerce_currency(),
+            'regular' => (string) $product->get_regular_price( 'edit' ),
+            'sale' => (string) $product->get_sale_price( 'edit' ),
+            'current' => (string) $product->get_price( 'edit' ),
+            'tax_class' => (string) $product->get_tax_class( 'edit' ),
+            'tax_status' => (string) $product->get_tax_status( 'edit' ),
+            'prices_include_tax' => (bool) wc_prices_include_tax(),
+            'status' => (string) $product->get_status( 'edit' ),
+        );
+        foreach ( array( 'sale_from' => $product->get_date_on_sale_from( 'edit' ),
+            'sale_to' => $product->get_date_on_sale_to( 'edit' ) ) as $key => $date ) {
+            $source[$key] = $date ? (string) $date->getTimestamp() : '';
+        }
+        return self::no_store( array( 'schema' => 1, 'mode' => 'woo_source_readonly',
+            'revision' => hash( 'sha256', wp_json_encode( $source, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES ) ),
+            'source' => $source, 'legal_compliance_certified' => false, 'writable' => false ) );
     }
 
     /** WP Application Passwords or nonce-authenticated sessions; always HTTPS. */

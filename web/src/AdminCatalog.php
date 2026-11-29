@@ -213,7 +213,7 @@ final class AdminCatalog
         $groups = ['products' => 'Roba', 'services' => 'Usluge', 'on_request' => 'Cijena na upit'];
         if (!isset($groups[$collection])) $collection = 'products';
         $page = max(1, min(200, (int) (is_scalar($query['page'] ?? null) ? $query['page'] : 1)));
-        $html = '<section class="bazna-panel"><h2>Zakonske iznimke</h2><p>Procjenjuju se konkretne cijene, zasebno prema oba pravilnika NN 132/2026. Procjena ne uklanja stavke iz cjenika i ne predstavlja pravnu potvrdu. Ne unosite osobne podatke u dokaz.</p>';
+        $html = '<section class="bazna-panel bazna-catalog-editor"><h2>Zakonske iznimke</h2><p>Procjenjuju se konkretne cijene, zasebno prema oba pravilnika NN 132/2026. Procjena ne uklanja stavke iz cjenika i ne predstavlja pravnu potvrdu. Ne unosite osobne podatke u dokaz.</p>';
         foreach ($groups as $key => $label) {
             $html .= '<p><a href="' . Core::esc($url . '&collection=' . $key) . '">' . Core::esc($label) . '</a></p>';
         }
