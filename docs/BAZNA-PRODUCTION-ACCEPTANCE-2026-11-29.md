@@ -69,3 +69,7 @@ Existing public routes, storage schemas and package identity are intentionally p
 ## Shopify tenant isolation hardening
 - Separate legal configuration per shop; legacy environment configuration permitted only for a single authorized shop. CLI token must be explicitly bound to a shop in multi-store mode; no credential storage or automatic OAuth is added.
 - Per-tenant lifecycle lock shared by CLI, proxy and revoke/erase prevents concurrent in-app recreation during erasure. Newly published tenant main-store metadata is frozen with the generation. Tests cover tenant identity/token mismatches and revoked lock acquisition. Live OAuth, external backup privacy and real Shopify acceptance remain open.
+
+## Independent catalog backup and isolated restore
+- Shared Core adds HMAC-SHA256 manifest, exact file checksums and site binding for draft/current/indexed archives; backup is serialized with catalog writes. Verification rejects foreign site, wrong key, unexpected files and tampered content. Restore copies to a new directory and checks copied bytes, never replacing an existing directory. CLI is restricted to operator use with separate key.
+- Tests exercise round-trip recovery and integrity rejection. No automatic backup scheduling, encryption, offsite media validation, CMS database/configuration backup, Shopify privacy-aware backup, or physical power-loss acceptance is claimed. Partial directories must be inspected or cleaned by an operator.

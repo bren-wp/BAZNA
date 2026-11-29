@@ -446,6 +446,36 @@ check($recovery->read('published.json') === $next &&
     $recovery->archiveSnapshot($archiveId) === $old &&
     $recovery->read('archive.json') === $history,
     'Interrupted publication recovers once with original archive intact');
+// Independent recovery: exact catalog bytes, tamper detection and non-overwrite.
+$key = random_bytes(32);
+$backup = $root . '/verified-copy';
+$restored = $root . '/restored-copy';
+$recovery->createIndependentBackup($backup, $key);
+$files = Core::verifyIndependentBackup($backup, $key, 'https://primjer.hr');
+check(isset($files['published.json'], $files[$file]), 'Backup contains original archived and current generation');
+Core::restoreIndependentBackup($backup, $restored, $key, 'https://primjer.hr');
+$restoredCore = new Core($restored, 'https://primjer.hr');
+check($restoredCore->read('published.json') === $next &&
+    $restoredCore->archiveSnapshot($archiveId) === $old &&
+    $restoredCore->read('draft.json') === $recovery->read('draft.json'),
+    'Independent restore preserves draft, publication and archive');
+$blocked = false;
+try { Core::restoreIndependentBackup($backup, $restored, $key, 'https://primjer.hr'); }
+catch (RuntimeException $ignored) { $blocked = true; }
+check($blocked, 'Recovery must never overwrite existing destination');
+$blocked = false;
+try { Core::verifyIndependentBackup($backup, random_bytes(32), 'https://primjer.hr'); }
+catch (RuntimeException $ignored) { $blocked = true; }
+check($blocked, 'Wrong independent key rejected');
+$blocked = false;
+try { Core::verifyIndependentBackup($backup, $key, 'https://druga.hr'); }
+catch (RuntimeException $ignored) { $blocked = true; }
+check($blocked, 'Backup from another installation rejected');
+file_put_contents($backup . '/published.json', '{}');
+$blocked = false;
+try { Core::verifyIndependentBackup($backup, $key, 'https://primjer.hr'); }
+catch (RuntimeException $ignored) { $blocked = true; }
+check($blocked, 'Tampered publication rejected');
 $remove = static function ($dir) use (&$remove): void {
     foreach (scandir($dir) ?: [] as $part) {
         if ($part === '.' || $part === '..') continue;
