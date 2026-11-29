@@ -128,6 +128,7 @@ jobs:
           test -s /tmp/bazna-shopify/bazna-shopify/shopify/server/index.php
           test -s /tmp/bazna-shopify/bazna-shopify/shopify/server/webhooks.php
           test -s /tmp/bazna-shopify/bazna-shopify/shopify/server/WebhookHandler.php
+          test -s /tmp/bazna-shopify/bazna-shopify/shopify/server/TenantConfiguration.php
           test -s /tmp/bazna-shopify/bazna-shopify/web/src/Core.php
           if grep -R --include='*.php' 'shpat_[a-zA-Z0-9]\{20,\}' /tmp/bazna-shopify; then
             echo "ERROR: Shopify access token leaked into source package"

@@ -14,6 +14,8 @@ if (PHP_SAPI !== 'cli') { http_response_code(404); exit; }
 require_once dirname(__DIR__, 2) . '/web/src/Core.php';
 require_once dirname(__DIR__) . '/server/ProxySignature.php';
 require_once dirname(__DIR__) . '/server/WebhookHandler.php';
+require_once dirname(__DIR__) . '/server/TenantConfiguration.php';
+use Brendigo\Bazna\Shopify\TenantConfiguration;
 
 try {
     if (count($argv) !== 3) throw new InvalidArgumentException('Usage: php manage.php SHOP status|sync|publish');
@@ -26,8 +28,11 @@ try {
     if (WebhookHandler::isRevoked($storage, $shop)) {
         throw new RuntimeException('Instalacija Shopify trgovine je opozvana. Potrebna je nova odobrena instalacija.');
     }
-    $core = new Core(rtrim($storage, '/') . '/shop-' . hash('sha256', $shop),
-        'https://' . $shop . '/apps');
+    $tenantLock = WebhookHandler::tenantLock($storage, $shop);
+    $directory = rtrim($storage, '/') . '/' . WebhookHandler::tenantId($shop);
+    $allowed = (string) getenv('BAZNA_SHOPIFY_ALLOWED_SHOPS');
+    $core = new Core($directory, 'https://' . $shop . '/apps',
+        TenantConfiguration::load($directory, $shop, $allowed));
     $core->ensurePrivate();
     $command = $argv[2];
     if ($command === 'status') {
@@ -35,7 +40,10 @@ try {
             'last_publication' => $core->read('published.json')['published_at'] ?? null], JSON_PRETTY_PRINT) . "\n";
     } elseif ($command === 'sync') {
         require_once __DIR__ . '/sync.php';
-        $count = bazna_shopify_sync($core, $shop, (string) getenv('BAZNA_SHOPIFY_ACCESS_TOKEN'));
+        $token = TenantConfiguration::token($shop, $allowed,
+            (string) getenv('BAZNA_SHOPIFY_ACCESS_TOKEN_SHOP'),
+            (string) getenv('BAZNA_SHOPIFY_ACCESS_TOKEN'));
+        $count = bazna_shopify_sync($core, $shop, $token);
         echo "BAZNA imported $count Shopify variants as UNVERIFIED draft.\n";
     } elseif ($command === 'publish') {
         $published = $core->publish();

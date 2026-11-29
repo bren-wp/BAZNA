@@ -72,14 +72,31 @@ final class WebhookHandler
         if (!rmdir($path)) throw new RuntimeException('Cannot remove tenant directory');
     }
 
+    /** Keep the lock outside the erased directory, and use it for all tenant I/O. */
+    public static function tenantLock(string $storage, string $shop, bool $allowRevoked = false)
+    {
+        $root = self::root($storage);
+        $tenant = self::tenantId($shop);
+        $path = $root . '/' . $tenant . '.lock';
+        if (is_link($path) || is_link($root . '/' . $tenant)) {
+            throw new RuntimeException('Unsafe Shopify tenant path');
+        }
+        $handle = fopen($path, 'c');
+        if ($handle === false || !flock($handle, LOCK_EX)) {
+            if (is_resource($handle)) fclose($handle);
+            throw new RuntimeException('Cannot lock Shopify tenant');
+        }
+        if (!$allowRevoked && self::isRevoked($root, $shop)) {
+            fclose($handle);
+            throw new InvalidArgumentException('Shopify installation revoked');
+        }
+        return $handle;
+    }
+
     private static function revoke(string $root, string $shop, bool $erase): void
     {
         $tenant = self::tenantId($shop);
-        $lockPath = $root . '/shopify-webhook.lock';
-        $handle = fopen($lockPath, 'c');
-        if ($handle === false || !flock($handle, LOCK_EX)) {
-            throw new RuntimeException('Cannot lock Shopify privacy operations');
-        }
+        $handle = self::tenantLock($root, $shop, true);
         try {
             // The tombstone is intentionally *only* a SHA256-derived ID,
             // never the shop domain, a token or customer data.

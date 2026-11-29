@@ -13,6 +13,8 @@ use Brendigo\Bazna\Shopify\WebhookHandler;
 require_once dirname(__DIR__, 2) . '/web/src/Core.php';
 require_once __DIR__ . '/ProxySignature.php';
 require_once __DIR__ . '/WebhookHandler.php';
+require_once __DIR__ . '/TenantConfiguration.php';
+use Brendigo\Bazna\Shopify\TenantConfiguration;
 header('X-Content-Type-Options: nosniff');
 header('Cache-Control: no-store, max-age=0, must-revalidate');
 header('Referrer-Policy: no-referrer');
@@ -48,7 +50,11 @@ try {
     }
     // No user-provided directory name: derive a fixed per-tenant identifier
     // from the validated, signed and locally authorized shop identity.
-    $core = new Core(rtrim($folder, '/') . '/shop-' . hash('sha256', $shop), 'https://' . $shop . '/apps');
+    $tenantLock = WebhookHandler::tenantLock($folder, $shop);
+    $directory = rtrim($folder, '/') . '/' . WebhookHandler::tenantId($shop);
+    $allowed = (string) getenv('BAZNA_SHOPIFY_ALLOWED_SHOPS');
+    $core = new Core($directory, 'https://' . $shop . '/apps',
+        TenantConfiguration::load($directory, $shop, $allowed));
     $core->ensurePrivate();
     $prefix = (string) (getenv('BAZNA_SHOPIFY_BACKEND_PATH') ?: '/shopify/proxy');
     $path = rawurldecode((string) parse_url((string) ($_SERVER['REQUEST_URI'] ?? ''), PHP_URL_PATH));

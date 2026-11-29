@@ -65,3 +65,7 @@ Existing public routes, storage schemas and package identity are intentionally p
 ## Publication recovery intent
 - Shared PHP Core stages next snapshot and archive index, stores a separate checksum intent, and replays the operation under the catalog lock before subsequent writes. Prior snapshot is verified before replacement, corrupted staging fails closed, archive index precedes the public pointer.
 - Offline tests simulate interruption and staging corruption. This is process-interruption recovery, not independently authenticated backup, physical power-loss durability or distributed rollback resistance; directory fsync and independent backup/restore acceptance remain open. Read-only traffic keeps the last committed pointer until recovery or a subsequent writer.
+
+## Shopify tenant isolation hardening
+- Separate legal configuration per shop; legacy environment configuration permitted only for a single authorized shop. CLI token must be explicitly bound to a shop in multi-store mode; no credential storage or automatic OAuth is added.
+- Per-tenant lifecycle lock shared by CLI, proxy and revoke/erase prevents concurrent in-app recreation during erasure. Newly published tenant main-store metadata is frozen with the generation. Tests cover tenant identity/token mismatches and revoked lock acquisition. Live OAuth, external backup privacy and real Shopify acceptance remain open.

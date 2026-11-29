@@ -38,7 +38,8 @@ final class Core
     public const KINDS = ['proizvodi', 'usluge'];
     public const REFERENCE_DATES = ['legacy_fmcg' => '2025-05-02', 'general_goods_services' => '2026-09-10'];
 
-    public function __construct(private readonly string $storage, private readonly string $baseUrl)
+    public function __construct(private readonly string $storage, private readonly string $baseUrl,
+        private readonly ?array $traderConfiguration = null)
     {
         if (!preg_match('#^https://[a-z0-9.-]+(?::443)?(?:/[a-zA-Z0-9._~-]+)*/?$#Di', $baseUrl)) {
             throw new InvalidArgumentException('BAZNA_PUBLIC_URL mora biti javna HTTPS adresa bez upita.');
@@ -626,6 +627,13 @@ final class Core
             // Monotonic per-store publication sequence, retained with each snapshot.
             $catalog['publication_sequence'] = max(1, (int) ($existing['publication_sequence'] ?? 0) + 1);
             $catalog['official_identity'] = $identity;
+            if ($this->traderConfiguration !== null) {
+                $catalog['official_main_store'] = [
+                    'type' => $this->traderSetting('BAZNA_MAIN_STORE_TYPE'),
+                    'address' => $this->traderSetting('BAZNA_MAIN_STORE_ADDRESS'),
+                    'code' => $this->traderSetting('BAZNA_MAIN_STORE_CODE'),
+                ];
+            }
             $this->write('publication-next.json', $catalog);
             $this->write('publication-history.json', $history);
             $this->write('publication-pending.json', [
@@ -811,10 +819,18 @@ final class Core
     }
 
     /** Must be explicitly configured. An unknown identity cannot be invented. */
+    private function traderSetting(string $key): string
+    {
+        if ($this->traderConfiguration !== null) {
+            return (string) ($this->traderConfiguration[$key] ?? '');
+        }
+        return (string) (getenv($key) ?: '');
+    }
+
     public function officialIdentity(): string
     {
-        $oib = (string) (getenv('BAZNA_TRADER_OIB') ?: '');
-        $mb = (string) (getenv('BAZNA_TRADER_MB') ?: '');
+        $oib = $this->traderSetting('BAZNA_TRADER_OIB');
+        $mb = $this->traderSetting('BAZNA_TRADER_MB');
         if ($oib !== '' && $mb !== '') return '';
         if ($oib !== '') return self::validOib($oib) ? $oib : '';
         return preg_match('/^\d{8}$/D', $mb) ? $mb : '';
@@ -959,9 +975,10 @@ final class Core
             else {
                 // A webshop feed is NOT automatically the same price list as
                 // all physical outlets; operator supplies exact place metadata.
-                $kindOfPlace = (string) (getenv('BAZNA_MAIN_STORE_TYPE') ?: '');
-                $address = (string) (getenv('BAZNA_MAIN_STORE_ADDRESS') ?: '');
-                $code = (string) (getenv('BAZNA_MAIN_STORE_CODE') ?: '');
+                $main = $published['official_main_store'] ?? null;
+                $kindOfPlace = is_array($main) ? (string) ($main['type'] ?? '') : $this->traderSetting('BAZNA_MAIN_STORE_TYPE');
+                $address = is_array($main) ? (string) ($main['address'] ?? '') : $this->traderSetting('BAZNA_MAIN_STORE_ADDRESS');
+                $code = is_array($main) ? (string) ($main['code'] ?? '') : $this->traderSetting('BAZNA_MAIN_STORE_CODE');
             }
             $slug = static function (string $raw): string {
                 $raw = strtolower(trim($raw));
