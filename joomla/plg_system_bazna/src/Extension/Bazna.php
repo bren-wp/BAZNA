@@ -34,7 +34,8 @@ final class Bazna extends CMSPlugin implements SubscriberInterface
         $dashboard = $admin && $app->input->getCmd('bazna', '') === 'dashboard';
         if (!$dashboard && ($admin || !str_starts_with($path, '/bazna/'))) return;
         $method = strtoupper((string) ($_SERVER['REQUEST_METHOD'] ?? 'GET'));
-        if (!$dashboard && $method !== 'GET') {
+        if (!$dashboard && $method !== 'GET' &&
+            !($path === '/bazna/v1/sync/draft' && $method === 'POST')) {
             http_response_code(405);
             $app->close();
         }
@@ -57,7 +58,16 @@ final class Bazna extends CMSPlugin implements SubscriberInterface
             }
             header('X-Content-Type-Options: nosniff');
             header('Cache-Control: no-store');
-            if ($path === '/bazna/v1/cjenici') {
+            if ($path === '/bazna/v1/sync/draft') {
+                $body = $method === 'POST' ? file_get_contents('php://input', false, null, 0, 16385) : '';
+                [$status, $result] = $core->syncDraftRequest($method,
+                    ($_SERVER['HTTPS'] ?? '') === 'on',
+                    (string) ($_SERVER['HTTP_AUTHORIZATION'] ?? ''),
+                    (string) getenv('BAZNA_JOOMLA_SYNC_TOKEN_SHA256'), is_string($body) ? $body : '');
+                http_response_code($status);
+                header('Cache-Control: private, no-store, max-age=0');
+                $this->json($result);
+            } elseif ($path === '/bazna/v1/cjenici') {
                 $this->json($core->discovery('joomla'));
             } elseif ($path === '/bazna/v1/usluge-na-upit') {
                 $this->json($core->onRequestServices(

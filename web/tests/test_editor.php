@@ -170,6 +170,36 @@ verifyEditor(str_contains($escapedHtml, '&lt;img') &&
     'published criteria are escaped for Joomla, Shopify and PHP');
 verifyEditor(!str_contains($core->csv('usluge'), '<img'),
     'non-numeric inquiry services never leak into price CSV');
+// Private price-only synchronization contract: no publication, no historic
+// fields or unrelated records can be changed through this endpoint.
+$token = bin2hex(random_bytes(32));
+$tokenHash = hash('sha256', $token);
+$auth = 'Bearer ' . $token;
+$publishedBefore = $core->read('published.json');
+$draftBefore = $core->read('draft.json');
+[$status, $ignored] = $core->syncDraftRequest('GET', true, $auth, '');
+verifyEditor($status === 503, 'sync disabled without configured token hash');
+[$status, $ignored] = $core->syncDraftRequest('GET', false, $auth, $tokenHash);
+verifyEditor($status === 403, 'sync requires HTTPS');
+[$status, $ignored] = $core->syncDraftRequest('GET', true, 'Bearer invalid', $tokenHash);
+verifyEditor($status === 401, 'sync requires exact bearer secret');
+[$status, $snapshot] = $core->syncDraftRequest('GET', true, $auth, $tokenHash);
+verifyEditor($status === 200 && $snapshot['mode'] === 'price_draft' &&
+    !isset($snapshot['rows'][0]['historical_source']), 'sync omits private evidence');
+$patch = ['expected_revision' => $snapshot['revision'], 'operation' => 'update_price',
+    'collection' => 'products', 'id' => 'sku-a', 'outlet' => 'RI-01',
+    'maloprodajna_cijena' => '13,99'];
+[$status, $changed] = $core->syncDraftRequest('POST', true, $auth, $tokenHash, json_encode($patch));
+verifyEditor($status === 200 && $changed['published'] === false, 'sync updates private price only');
+$draftBefore['products'][0]['maloprodajna_cijena'] = '13,99';
+verifyEditor($core->read('draft.json') === $draftBefore &&
+    $core->read('published.json') === $publishedBefore, 'sync preserves history and other records');
+[$status, $ignored] = $core->syncDraftRequest('POST', true, $auth, $tokenHash, json_encode($patch));
+verifyEditor($status === 409, 'stale sync cannot overwrite newer draft');
+$patch['expected_revision'] = $changed['revision'];
+$patch['historical_verified'] = true;
+[$status, $ignored] = $core->syncDraftRequest('POST', true, $auth, $tokenHash, json_encode($patch));
+verifyEditor($status === 400 && $core->read('draft.json') === $draftBefore, 'sync rejects evidence injection');
 function removeEditorTest(string $folder): void {
     foreach (scandir($folder) ?: [] as $entry) {
         if ($entry === '.' || $entry === '..') continue;

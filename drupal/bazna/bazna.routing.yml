@@ -77,3 +77,13 @@ bazna.admin:
     _title: 'BAZNA — Bazne cijene'
   requirements:
     _permission: 'administer site configuration'
+
+bazna.sync_draft:
+  path: '/bazna/v1/sync/draft'
+  defaults:
+    _controller: '\Drupal\bazna\Controller\BaznaController::syncDraft'
+  requirements:
+    _access: 'TRUE'
+  options:
+    no_cache: TRUE
+  methods: [GET, POST]

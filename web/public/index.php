@@ -45,6 +45,15 @@ try {
 
     // This module is embedded by the Joomla adapter as well as standalone.
     $method = strtoupper((string) ($_SERVER['REQUEST_METHOD'] ?? 'GET'));
+    if ($path === '/bazna/v1/sync/draft') {
+        $body = $method === 'POST' ? file_get_contents('php://input', false, null, 0, 16385) : '';
+        [$status, $result] = $core->syncDraftRequest($method,
+            ($_SERVER['HTTPS'] ?? '') === 'on',
+            (string) ($_SERVER['HTTP_AUTHORIZATION'] ?? ''),
+            (string) getenv('BAZNA_SYNC_TOKEN_SHA256'), is_string($body) ? $body : '');
+        header('Cache-Control: private, no-store, max-age=0');
+        bazna_json($status, $result);
+    }
     if ($method === 'GET' && $path === '/bazna/v1/cjenici') {
         bazna_json(200, $core->discovery('web'));
     }

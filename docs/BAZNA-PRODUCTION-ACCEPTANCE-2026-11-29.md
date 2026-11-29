@@ -48,3 +48,7 @@ Existing public routes, storage schemas and package identity are intentionally p
 - CI run 46292524269 failed in checkDebugAarMetadata: Compose 1.13.0 requires compile SDK 37.1 or higher; installed 37.0 was insufficient.
 - Select released SDK 37.1 through AGP minorApiLevel DSL, install the matching SDK in both CI jobs, and extend source preflight to validate the minor SDK. minSdk 26 and targetSdk 36 remain unchanged. No AAR metadata checks are disabled.
 - New CI must verify SDK availability, compile, tests, lint, packaging and actual emulator captures before release.
+
+## Authenticated price-draft interoperability
+- Shared PHP Core price-only GET/POST protocol is exposed by standalone Web, Joomla and Drupal on `/bazna/v1/sync/draft`, disabled until an installation-specific high-entropy token hash is configured. No HTTP, cookie authentication, arbitrary mutation, evidence injection or publication. Revision comparison and existing row update are inside the same transaction lock.
+- Tests cover missing configuration, HTTPS, incorrect token, data minimization, update, conflict and unchanged published snapshot. Native client wiring and real CMS route/security acceptance remain required; Shopify storefront and WooCommerce write access are not enabled by this change.

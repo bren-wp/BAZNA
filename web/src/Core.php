@@ -329,6 +329,92 @@ final class Core
      * or remote fetching. Check it under the same lock as the replacement.
      * The optional argument remains for existing trusted local callers.
      */
+    public function syncDraftRequest(string $method, bool $https, string $authorization,
+        string $tokenHash, string $body = ''): array
+    {
+        $error = static fn(int $status, string $code): array => [$status, ['error' => $code]];
+        if (!$https) return $error(403, 'https_required');
+        if (!preg_match('/^[a-f0-9]{64}$/D', $tokenHash)) return $error(503, 'sync_disabled');
+        if (!preg_match('/^Bearer ([a-f0-9]{64})$/D', $authorization, $matches) ||
+            !hash_equals($tokenHash, hash('sha256', $matches[1]))) {
+            return $error(401, 'unauthorized');
+        }
+        if (!in_array($method, ['GET', 'POST'], true)) return $error(405, 'method_not_allowed');
+        if (strlen($body) > 16384) return $error(413, 'request_too_large');
+        if ($method === 'GET') {
+            $draft = $this->read('draft.json');
+            $rows = [];
+            $identities = [];
+            foreach (['products', 'services'] as $collection) {
+                foreach ($draft[$collection] ?? [] as $row) {
+                    $id = (string) ($row['id'] ?? '');
+                    $outlet = (string) ($row['outlet'] ?? '');
+                    $key = json_encode([$collection, $id, $outlet], JSON_THROW_ON_ERROR);
+                    if ($id === '' || isset($identities[$key])) {
+                        return $error(409, 'ambiguous_identity');
+                    }
+                    $identities[$key] = true;
+                    $rows[] = ['id' => $id, 'collection' => $collection,
+                        'outlet' => $outlet, 'naziv' => (string) $row['naziv'],
+                        'sku' => (string) ($row['sku'] ?? ''),
+                        'maloprodajna_cijena' => (string) $row['maloprodajna_cijena']];
+                    if (count($rows) > 5000) return $error(413, 'catalog_too_large');
+                }
+            }
+            $result = ['schema' => 1, 'mode' => 'price_draft',
+                'revision' => self::draftRevision($draft), 'rows' => $rows];
+            if (strlen(json_encode($result, JSON_THROW_ON_ERROR)) > 1048576) {
+                return $error(413, 'catalog_too_large');
+            }
+            return [200, $result];
+        }
+        try {
+            $input = json_decode($body, true, 12, JSON_THROW_ON_ERROR);
+        } catch (\JsonException $exception) {
+            return $error(400, 'invalid_json');
+        }
+        $keys = ['expected_revision', 'operation', 'collection', 'id', 'outlet', 'maloprodajna_cijena'];
+        if (!is_array($input) || count($input) !== count($keys)) return $error(400, 'invalid_request');
+        foreach ($keys as $key) {
+            if (!isset($input[$key]) || !is_string($input[$key])) return $error(400, 'invalid_request');
+        }
+        if ($input['operation'] !== 'update_price' ||
+            !in_array($input['collection'], ['products', 'services'], true) ||
+            !preg_match('/^[a-f0-9]{64}$/D', $input['expected_revision']) ||
+            $input['id'] === '' || strlen($input['id']) > 800 ||
+            !preg_match('/^[A-Za-z0-9-]{0,64}$/D', $input['outlet']) ||
+            !preg_match('/^\d{1,9}(?:[,.]\d{1,2})?$/D', $input['maloprodajna_cijena'])) {
+            return $error(400, 'invalid_request');
+        }
+        return $this->catalogTransaction(function () use ($input, $error): array {
+            $draft = $this->read('draft.json');
+            $revision = self::draftRevision($draft);
+            if (!hash_equals($revision, $input['expected_revision'])) {
+                return [409, ['error' => 'revision_conflict', 'revision' => $revision]];
+            }
+            $collection = $input['collection'];
+            $matches = [];
+            foreach ($draft[$collection] ?? [] as $index => $row) {
+                if ((string) ($row['id'] ?? '') === $input['id'] &&
+                    (string) ($row['outlet'] ?? '') === $input['outlet']) $matches[] = $index;
+            }
+            if (count($matches) !== 1) return $error(409, 'ambiguous_or_missing_identity');
+            $index = $matches[0];
+            // Validate the changed row without normalizing unrelated legacy records.
+            $changed = $draft[$collection][$index];
+            $changed['maloprodajna_cijena'] = $input['maloprodajna_cijena'];
+            try {
+                self::validateItem($changed, $collection === 'products' ? 'proizvodi' : 'usluge');
+            } catch (InvalidArgumentException $exception) {
+                return $error(422, 'invalid_existing_row');
+            }
+            $draft[$collection][$index] = $changed;
+            $this->write('draft.json', $draft);
+            return [200, ['ok' => true, 'schema' => 1, 'published' => false,
+                'revision' => self::draftRevision($draft)]];
+        });
+    }
+
     public function saveDraft(array $document, ?string $expectedRevision = null): void
     {
         $this->catalogTransaction(function () use ($document, $expectedRevision): void {

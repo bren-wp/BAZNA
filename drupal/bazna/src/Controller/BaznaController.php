@@ -54,6 +54,18 @@ final class BaznaController extends ControllerBase {
       json_encode($data, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES), $status);
   }
 
+  public function syncDraft(Request $request): Response {
+    return $this->safe(function(Core $core) use ($request): Response {
+      $body = $request->isMethod('POST') ? stream_get_contents($request->getContent(TRUE), 16385) : '';
+      [$status, $result] = $core->syncDraftRequest($request->getMethod(), $request->isSecure(),
+        (string) $request->headers->get('Authorization', ''),
+        (string) getenv('BAZNA_DRUPAL_SYNC_TOKEN_SHA256'), is_string($body) ? $body : '');
+      return $this->result('application/json; charset=utf-8',
+        json_encode($result, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE), $status,
+        ['Cache-Control' => 'private, no-store, max-age=0']);
+    });
+  }
+
   public function discovery(): Response {
     return $this->safe(fn(Core $c) => $this->json($c->discovery('drupal')));
   }
