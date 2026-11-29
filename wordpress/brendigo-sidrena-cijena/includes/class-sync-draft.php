@@ -238,6 +238,27 @@ final class Brendigo_Sidrena_Cijena_Sync_Draft {
     }
 
 
+
+    /** Convert native form tri-state values into the existing API contract. */
+    public static function form_review_payload( $post ) {
+        $invalid = new WP_Error( 'bazna_legal_input', 'Neispravan obrazac procjene.', array( 'status' => 400 ) );
+        foreach ( array( 'review_id', 'obligation', 'row_revision', 'register_head', 'reason', 'evidence', 'legal_act' ) as $key ) {
+            if ( ! is_string( $post[$key] ?? null ) || strlen( $post[$key] ) > 800 ) return $invalid;
+        }
+        if ( ! preg_match( '/^[1-9][0-9]{0,11}$/D', $post['review_id'] ) ||
+            ! in_array( $post['obligation'], array( 'display', 'publication' ), true ) ||
+            ! preg_match( '/^[a-f0-9]{64}$/D', $post['row_revision'] ) ||
+            ! preg_match( '/^[a-f0-9]{64}$/D', $post['register_head'] ) ||
+            ! is_array( $post['facts'] ?? null ) || count( $post['facts'] ) > 14 ) return $invalid;
+        $facts = array( 'reason' => $post['reason'], 'evidence' => trim( $post['evidence'] ), 'legal_act' => trim( $post['legal_act'] ) );
+        foreach ( $post['facts'] as $name => $value ) {
+            if ( isset( $facts[$name] ) || ! in_array( $value, array( '', 'yes', 'no' ), true ) ) return $invalid;
+            if ( '' !== $value ) $facts[$name] = 'yes' === $value;
+        }
+        return array( 'route' => array( 'id' => $post['review_id'], 'obligation' => $post['obligation'] ),
+            'body' => array( 'row_revision' => $post['row_revision'], 'register_head' => $post['register_head'], 'facts' => $facts ) );
+    }
+
     /**
      * Private advisory register for standalone WordPress rows.
      * Each row/obligation has a separate append-only logical history.

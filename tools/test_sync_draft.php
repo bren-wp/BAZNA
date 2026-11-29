@@ -261,3 +261,15 @@ $GLOBALS['woo_intents'][$key] = $original;
 $GLOBALS['sync_manager'] = false;
 sync_check($sync::read_legal_review(new SyncRequest([], $route)) instanceof WP_Error, 'Private register requires authorization');
 echo "PASS: standalone WordPress persistent legal review and atomic append\n";
+
+$native = ['review_id' => '1', 'obligation' => 'display', 'row_revision' => str_repeat('a',64),
+    'register_head' => str_repeat('b',64), 'reason' => 'none', 'evidence' => 'Oznaka dokumentiranog dokaza',
+    'legal_act' => '', 'facts' => ['consumer_offer'=>'yes','merchant_website'=>'no','dynamic_formation'=>'']];
+$converted = $sync::form_review_payload($native);
+sync_check($converted['body']['facts']['consumer_offer'] === true &&
+    $converted['body']['facts']['merchant_website'] === false &&
+    !isset($converted['body']['facts']['dynamic_formation']), 'Native form preserves tri-state facts');
+sync_check($sync::form_review_payload(array_replace($native, ['review_id'=>['1']])) instanceof WP_Error, 'Native form rejects array identity');
+sync_check($sync::form_review_payload(array_replace($native, ['facts'=>['reason'=>'yes']])) instanceof WP_Error, 'Native form rejects text-field override');
+sync_check($sync::form_review_payload(array_replace($native, ['facts'=>['consumer_offer'=>'true']])) instanceof WP_Error, 'Native form rejects unknown boolean encoding');
+echo "PASS: native regulatory form request conversion\n";
