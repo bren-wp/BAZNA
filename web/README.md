@@ -38,7 +38,7 @@ Android prihvaća **samo isti HTTPS host**, ne treba administratorsku prijavu ni
 
 ## Sigurnost i zakonska točnost
 
-Povijesna bazna cijena zahtijeva \`historical_verified: true\` i stvarni datum. Nikad se ne izvodi iz današnje redovne ili Shopify usporedne cijene. Pravila iz NN 101/2026 i 110/2026 imaju budući datum primjene 17. 11. 2026.; pravni profil ne certificira trgovca.
+Povijesna bazna cijena zahtijeva \`historical_verified: true\` i stvarni datum. Nikad se ne izvodi iz današnje redovne ili Shopify usporedne cijene. Pravilnici NN 132/2026 (1583 i 1584) primjenjuju se od 17. 11. 2026. Isticanje bazne cijene i objava digitalnog cjenika zasebne su obveze; pravni profil ne certificira trgovca.
 
 Objave su eksplicitne, stare objave ostaju u arhivi bez automatskog brisanja. Zajedničko zaključavanje između procesa sprečava gubitak arhivskih verzija pri istodobnim objavama; obrazac odbija zastarjelu izmjenu retka pomoću SHA-256 identiteta prethodnog zapisa; lozinke/ključevi nisu u javnom API-ju. CSRF, sigurne sesije, ograničenja veličine i domene su u kodu. Prije produkcije provesti instalacijske, penetracijske, pravne i backup/restore testove.
 
@@ -72,7 +72,7 @@ Na samostalnom Web PHP-u dodatno su dostupni pretraga i odabir poslovnice u javn
 
 ## Bez aktivacije
 
-Svi lokalni alati za uvoz, uređivanje i javnu objavu rade bez BAZNA licencnog ključa ili servisa. Potrebna je samo postojeća administratorska lozinka, CSRF i privatna mapa podataka. `BAZNA_APP_KEY` više nije potreban.
+Svi lokalni alati za uvoz, uređivanje i javnu objavu rade bez BAZNA licencnog ključa ili servisa. Potrebna je samo postojeća administratorska lozinka, CSRF i privatna mapa podataka. 
 
 
 ## NN 132/2026 — službeni izvozi

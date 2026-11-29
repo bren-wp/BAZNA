@@ -91,6 +91,11 @@ final class Core
             }
             $row[$field] = $value;
         }
+        // The HOK templates express the special-sale flag as DA/NE.
+        // Store explicit negative input as empty; keep real sale descriptions.
+        if (in_array(strtolower($row['naziv_posebnog_oblika']), ['ne', 'no', 'false', '0'], true)) {
+            $row['naziv_posebnog_oblika'] = '';
+        }
         if ($row['naziv'] === '' || strlen($row['naziv']) > 240 || $row['maloprodajna_cijena'] === '') {
             throw new InvalidArgumentException('Naziv i aktualna maloprodajna cijena su obvezni.');
         }
@@ -484,7 +489,9 @@ final class Core
                         (string) ($row[$identity] ?? '')) {
                         throw new InvalidArgumentException('Identifikator postojećeg retka nije moguće mijenjati.');
                     }
-                    $rows[$index] = $row;
+                    // Hidden/non-applicable UI fields remain stored across upgrades.
+                    // An explicitly submitted empty value still clears that field.
+                    $rows[$index] = array_replace($rows[$index], $row);
                 }
             }
             $draft[$collection] = $rows;

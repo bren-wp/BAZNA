@@ -23,7 +23,7 @@ final class AdminCatalog
         $row = $post['row'] ?? [];
         if (!is_array($row)) throw new InvalidArgumentException('Neispravan redak.');
         $clean = [];
-        $names = array_merge(Core::FIELDS, ['outlet', 'historical_verified', 'code', 'name', 'address', 'kriteriji']);
+        $names = array_merge(Core::FIELDS, ['outlet', 'historical_verified', 'code', 'name', 'address', 'type', 'kriteriji']);
         foreach ($names as $field) {
             if (!array_key_exists($field, $row)) continue;
             $value = $row[$field];
@@ -85,7 +85,7 @@ final class AdminCatalog
         }
         if ($collection === 'on_request') {
             $html = '<div class="bazna-fields-grid">' .
-                self::input('id', 'Trajni ID (automatski ako je prazan)', $row, 'text', false, $editing) .
+                '<input type="hidden" name="row[id]" value="' . Core::esc((string) ($row['id'] ?? '')) . '">' .
                 self::input('naziv', 'Naziv usluge na upit', $row, 'text', true) .
                 self::input('kriteriji', 'Kriteriji određivanja cijene', $row, 'text', true);
             $selected = (string) ($row['outlet'] ?? '');
@@ -100,7 +100,7 @@ final class AdminCatalog
             return $html . '</select></label></div>';
         }
         $html = '<div class="bazna-fields-grid">' .
-            self::input('id', 'Trajni ID (automatski ako je prazan)', $row, 'text', false, $editing) .
+            '<input type="hidden" name="row[id]" value="' . Core::esc((string) ($row['id'] ?? '')) . '">' .
             self::input('naziv', 'Naziv ' . ($collection === 'products' ? 'proizvoda' : 'usluge'), $row, 'text', true) .
             self::input('maloprodajna_cijena', 'Aktualna cijena (€)', $row, 'text', true) .
             self::input('sidrena_cijena', 'Bazna cijena (€)', $row) .
@@ -108,17 +108,21 @@ final class AdminCatalog
             self::input('historical_source', 'Interna oznaka povijesnog dokaza (bez osobnih podataka)', $row) .
             self::select('reference_scope', 'Referentna skupina', $row, [
                 '' => 'Odaberite nakon provjere',
-                'legacy_fmcg' => 'FMCG — 2. 5. 2025.',
-                'general_goods_services' => 'Ostala roba / usluge — 10. 9. 2026.',
-            ]) .
+            ] + ($collection === 'products' ? [
+                'legacy_fmcg' => 'Hrana, piće, kozmetika, sredstva za čišćenje, toaletne potrepštine i proizvodi za kućanstvo — 2. 5. 2025.',
+                'general_goods_services' => 'Ostala roba — 10. 9. 2026.',
+            ] : ['general_goods_services' => 'Usluge — 10. 9. 2026.'])) .
             self::select('historical_method', 'Metoda povijesne bazne cijene', $row, [
                 '' => 'Odaberite na temelju evidencije',
                 'reference_day' => 'Cijena na referentni dan',
                 'first_offer' => 'Cijena prve ponude',
-                'discount_lowest_30d' => 'FMCG: najniža 30 dana prije početka popusta',
-                'discount_previous_retail' => 'Ostali: prethodna maloprodajna cijena',
-            ]) .
-            self::input('sku', 'SKU / interna oznaka', $row) .
+            ] + ($collection === 'products' ? [
+                'discount_lowest_30d' => 'Prva skupina robe: najniža 30 dana prije početka popusta',
+                'discount_previous_retail' => 'Ostala roba: prethodna maloprodajna cijena',
+            ] : ['discount_previous_retail' => 'Prethodna maloprodajna cijena'])) .
+            self::input('naziv_posebnog_oblika', 'Poseban oblik prodaje (prazno ako se ne primjenjuje)', $row);
+        if ($collection === 'products') {
+            $html .= self::input('sku', 'Šifra robe', $row) .
             self::input('marka', 'Marka / pružatelj', $row) .
             self::input('barkod', 'Barkod', $row) .
             self::input('ean_barkod', 'EAN-8 ili EAN-13', $row) .
@@ -126,8 +130,8 @@ final class AdminCatalog
             self::input('jedinica_mjere', 'Jedinica mjere', $row) .
             self::input('cijena_jedinice_mjere', 'Cijena po jedinici mjere (€)', $row) .
             self::input('dostupnost', 'Dostupnost', $row) .
-            self::input('naziv_posebnog_oblika', 'Naziv posebnog oblika prodaje', $row) .
             self::input('slika_url', 'HTTPS adresa slike', $row, 'url');
+        }
         $html .= '<label class="bazna-field">Poslovnica<select name="row[outlet]">';
         $selected = (string) ($row['outlet'] ?? '');
         $html .= '<option value="">Webshop / sve</option>';

@@ -56,6 +56,24 @@ foreach (['usluge', 'poslovnice', 'na-upit'] as $tab) {
     verifyEditor(str_contains($html, $tab === 'na-upit' ? 'Spremi novu stavku' : 'Spremi izmjene'),
         'same UI reused on '.$tab);
 }
+$serviceView = AdminCatalog::render('usluge', $original, '?tab=usluge', '');
+verifyEditor(!str_contains($serviceView, 'name="row[sku]"') &&
+    !str_contains($serviceView, 'name="row[ean_barkod]"') &&
+    !str_contains($serviceView, 'discount_lowest_30d') &&
+    str_contains($serviceView, 'name="row[naziv_posebnog_oblika]"'),
+    'Service editor omits goods-only controls and keeps special-sale flag');
+$placePost = AdminCatalog::fromPost(['row' => [
+    'code' => 'RI-01', 'name' => 'Rijeka', 'address' => 'Korzo 12', 'type' => 'Klasična prodavaonica',
+]]);
+verifyEditor($placePost['type'] === 'Klasična prodavaonica', 'Required place classification survives POST');
+$service = $original['services'][0];
+$core->modifyRow('services', 0, array_replace($service, ['sku' => 'OLD-SERVICE-SKU']), rowHash($service));
+$service = $core->read('draft.json')['services'][0];
+$core->modifyRow('services', 0, ['id' => $service['id'], 'naziv' => $service['naziv'],
+    'maloprodajna_cijena' => '4,99', 'naziv_posebnog_oblika' => 'NE'], rowHash($service));
+$preserved = $core->read('draft.json')['services'][0];
+verifyEditor($preserved['sku'] === 'OLD-SERVICE-SKU' && $preserved['naziv_posebnog_oblika'] === '',
+    'Removed goods controls preserve saved service metadata; explicit NE is not a promotion');
 $inquiryView = AdminCatalog::render(
     'na-upit', $original, 'https://primjer.hr/bazna/admin?tab=na-upit',
     '<input name="_csrf" value="test">'
