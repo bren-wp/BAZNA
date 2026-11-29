@@ -57,3 +57,7 @@ Existing public routes, storage schemas and package identity are intentionally p
 - Existing Windows synchronization screen now explicitly selects WordPress application-password or Web/Joomla/Drupal bearer-token mode; no automatic credential forwarding or mode fallback.
 - Shared PHP mode uses the collection/id/outlet identity and price-only patch. A change of site, mode or credentials invalidates the previously loaded draft. New parser/route tests cover backwards-compatible separation.
 - Android private editor, WooCommerce/Drupal Commerce/Shopify native integrations, real CMS end-to-end testing and final release are still pending.
+
+## Android private price draft
+- Native Settings dialog implements explicit same-origin private price GET/POST for WordPress and Web/Joomla/Drupal, with transient credentials, bounded responses, no redirects and no automatic retry. On uncertain write result the draft is discarded and must be fetched again.
+- No WooCommerce or Shopify write capability is advertised. Real CMS authentication, Compose screenshot acceptance, Android unit/compile/lint and device tests are required before release. WordPress private endpoint currently uses pretty REST permalinks.

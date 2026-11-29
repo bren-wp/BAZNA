@@ -261,7 +261,7 @@ fun SidrenaApp(model: SidrenaViewModel = viewModel()) {
                     "about" -> AboutPage(
                         data = snapshot,
                         onBack = { navigate("settings") },
-                        onConnectHelp = { alert = "Unesite HTTPS adresu stranice koja objavljuje BAZNA cjenike (WordPress, Web PHP, Joomla ili Shopify). Nakon povezivanja odaberite poslovnicu i pregledajte objavljene podatke." },
+                        onConnectHelp = { alert = "Unesite HTTPS adresu stranice koja objavljuje BAZNA cjenike (WordPress, Web PHP, Joomla, Drupal ili Shopify). Nakon povezivanja odaberite poslovnicu i pregledajte objavljene podatke." },
                         onAnchorHelp = { alert = "Bazna cijena je dokumentirana referentna vrijednost uz datum. Uvijek je provjerite na izvornoj povezanoj BAZNA stranici." },
                         onSupport = ::supportEmail,
                         onPrivacy = { openBaznaPrivacy(context) },

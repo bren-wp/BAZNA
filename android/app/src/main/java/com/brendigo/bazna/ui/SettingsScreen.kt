@@ -43,6 +43,8 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -110,6 +112,10 @@ fun SettingsPage(
     onAbout: () -> Unit,
     onHelp: () -> Unit,
 ) {
+    var showDraft by androidx.compose.runtime.remember(data.site) { androidx.compose.runtime.mutableStateOf(false) }
+    if (showDraft) {
+        PrivateDraftDialog(data.site, data.index.platform, onClose = { showDraft = false })
+    }
     val summary = settingsSummary(data, selectedOutlet)
     Column(
         modifier = Modifier.fillMaxSize()
@@ -266,6 +272,17 @@ fun SettingsPage(
                 subtitle = summary.outletName,
                 onClick = onOutlets,
             )
+        }
+
+        if (data.index.platform in setOf("web", "joomla", "drupal", "wordpress")) {
+            SettingsGroup {
+                SettingsEntry(
+                    icon = Icons.Outlined.Sync,
+                    title = "Privatna sinkronizacija",
+                    subtitle = "Uredi aktualnu cijenu u radnom nacrtu",
+                    onClick = if (busy) null else ({ showDraft = true }),
+                )
+            }
         }
 
         SettingsSectionTitle("PRIKAZ")
