@@ -43,3 +43,8 @@ Existing public routes, storage schemas and package identity are intentionally p
 - PHP Core publishes a public revision from timestamp and publication sequence; WP exposes a public timestamp/outlet official sequence change detector.
 - Android checks the discovery generation again after loading feeds and rejects a detected mixed generation; legacy API v1 without a token is still supported. Windows validates and carries the optional token.
 - This detects changes but does not replace immutable generation-addressed files, atomic CMS publication or authenticated bidirectional sync. WordPress legacy publication without an official sequence may retain second-resolution limitations.
+
+## Android dependency verification correction
+- CI run 46292524269 failed in checkDebugAarMetadata: Compose 1.13.0 requires compile SDK 37.1 or higher; installed 37.0 was insufficient.
+- Select released SDK 37.1 through AGP minorApiLevel DSL, install the matching SDK in both CI jobs, and extend source preflight to validate the minor SDK. minSdk 26 and targetSdk 36 remain unchanged. No AAR metadata checks are disabled.
+- New CI must verify SDK availability, compile, tests, lint, packaging and actual emulator captures before release.

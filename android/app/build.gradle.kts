@@ -5,7 +5,11 @@ plugins {
 
 android {
     namespace = "com.brendigo.bazna"
-    compileSdk = 37
+    compileSdk {
+        version = release(37) {
+            minorApiLevel = 1
+        }
+    }
 
     defaultConfig {
         applicationId = "com.brendigo.bazna"
