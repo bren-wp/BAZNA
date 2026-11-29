@@ -63,13 +63,27 @@ class CatalogDiscoveryTest {
     }
 
     @Test fun everyPlatformWorksWithoutAnyActivationField() {
-        for (platform in listOf("wordpress", "web", "joomla", "shopify")) {
+        for (platform in listOf("wordpress", "web", "joomla", "drupal", "shopify")) {
             val result = CatalogDiscovery.parse(payload().put("platform", platform), site)
             assertEquals(platform, result.platform)
             assertEquals("RI-01", result.outlets.single().code)
         }
         assertThrows(IllegalArgumentException::class.java) {
             CatalogDiscovery.parse(payload().put("platform", "unknown"), site)
+        }
+    }
+
+    @Test fun drupalPublicDiscoveryPreservesArchiveAndInquiryLinks() {
+        val json = payload().put("platform", "drupal")
+            .put("archive", "https://primjer.hr/bazna/arhiva")
+            .put("type_archive", "https://primjer.hr/bazna/v1/arhiva")
+            .put("on_request", "https://primjer.hr/bazna/v1/usluge-na-upit")
+        val index = CatalogDiscovery.parse(json, site)
+        assertEquals("drupal", index.platform)
+        assertEquals("https://primjer.hr/bazna/arhiva", index.archivePage)
+        assertEquals("https://primjer.hr/bazna/v1/usluge-na-upit", index.onRequestUrl)
+        assertThrows(IllegalArgumentException::class.java) {
+            CatalogDiscovery.parse(json.put("type_archive", "https://other.example/archive"), site)
         }
     }
 

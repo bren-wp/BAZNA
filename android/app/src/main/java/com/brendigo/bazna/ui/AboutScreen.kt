@@ -68,6 +68,7 @@ internal fun baznaPlatformName(platform: String): String = when (platform) {
     "wordpress" -> "WordPress"
     "web" -> "Web PHP"
     "joomla" -> "Joomla"
+    "drupal" -> "Drupal"
     "shopify" -> "Shopify"
     else -> "BAZNA"
 }
@@ -239,7 +240,7 @@ fun AboutPage(
                 AboutReadOnlyRow(
                     icon = Icons.Outlined.Info,
                     title = "Bazna cijena",
-                    value = "Povezana platforma još ne potvrđuje važeći NN 132/2026 profil. Ažurirajte WordPress dodatak i provjerite službene cjenike.",
+                    value = "Povezana platforma još ne potvrđuje važeći NN 132/2026 profil. Ažurirajte BAZNA na povezanoj platformi i provjerite službene cjenike.",
                 )
                 AboutDivider()
                 AboutReadOnlyRow(

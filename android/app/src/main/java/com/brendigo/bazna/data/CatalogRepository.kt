@@ -36,7 +36,7 @@ class CatalogRepository {
             warnings.add("Povezana BAZNA platforma ima neobjavljene promjene. Cijene u javnom CSV-u mogu biti zastarjele.")
         }
         if (selectedOutlet.isBlank() && index.allOutletsCsvReady == false) {
-            warnings.add("Neki CSV cjenici poslovnica nisu javno objavljeni. Provjerite svaku poslovnicu u WordPressu.")
+            warnings.add("Neki CSV cjenici poslovnica nisu javno objavljeni. Provjerite svaku poslovnicu na povezanoj platformi.")
         }
         if (index.legal?.rulesRevision == LegalContract.REVISION &&
             index.legal.finalRulebooksVerified == true && selectedOutlet.isBlank()
@@ -55,7 +55,7 @@ class CatalogRepository {
         } else if (index.legal.rulesRevision != LegalContract.REVISION ||
             index.legal.finalRulebooksVerified != true
         ) {
-            warnings.add("WordPress objavljuje zastarjeli pravni profil. Provjerite usklađenje s NN 132/2026 i službene CSV/XML cjenike.")
+            warnings.add("Povezana platforma objavljuje zastarjeli pravni profil. Provjerite usklađenje s NN 132/2026 i službene CSV/XML cjenike.")
         }
         fun safeItems(url: String, label: String, ready: Boolean?): List<PriceItem> {
             if (ready == false) {

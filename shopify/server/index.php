@@ -92,6 +92,13 @@ try {
         header('Content-Type: text/csv; charset=utf-8');
         echo $core->archiveCsv($match[1], $match[2], (string) ($_GET['oznaka'] ?? '')); exit;
     }
+    if ($tail === '/arhiva') {
+        $html = $core->publicArchiveHtml();
+        header('Content-Type: text/html; charset=utf-8');
+        header("Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'");
+        echo $html;
+        exit;
+    }
     if ($tail === '/cjenik') {
         header('Content-Type: text/html; charset=utf-8');
         header("Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'");

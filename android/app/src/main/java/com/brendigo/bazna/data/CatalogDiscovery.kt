@@ -17,7 +17,7 @@ object CatalogDiscovery {
         }
         // Optional for legacy WordPress; BAZNA platform adapters declare this.
         val platform = json.optString("platform", "wordpress").ifBlank { "wordpress" }
-        require(platform in setOf("wordpress", "web", "joomla", "shopify")) {
+        require(platform in setOf("wordpress", "web", "joomla", "drupal", "shopify")) {
             "Nepoznata BAZNA platforma."
         }
         // Optional for older plugins, mandatory to validate when supplied:
@@ -38,7 +38,7 @@ object CatalogDiscovery {
                 val endpoint = connection.optString("rest_endpoint")
                 if (endpoint.isNotBlank()) site.approved(endpoint)
             }
-            else -> throw IllegalArgumentException("Nevaljan opis WordPress povezivanja.")
+            else -> throw IllegalArgumentException("Nevaljan opis povezivanja s BAZNA platformom.")
         }
 
         val sources = json.optJSONObject("feeds")

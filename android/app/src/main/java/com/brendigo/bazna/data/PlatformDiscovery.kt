@@ -13,7 +13,7 @@ internal fun platformDiscoveryCandidates(site: SiteUrl): List<URI> = listOf(
     site.queryRestEndpoint("brendigo-bazna/v1/cjenici"),
     site.endpoint("wp-json/brendigo-sidrena/v1/cjenici"),
     site.queryRestEndpoint("brendigo-sidrena/v1/cjenici"),
-    site.endpoint("bazna/v1/cjenici"),           // standalone PHP / Joomla
+    site.endpoint("bazna/v1/cjenici"),           // standalone PHP / Joomla / Drupal
     site.endpoint("apps/bazna/v1/cjenici"),      // Shopify default app proxy
     site.endpoint("v1/cjenici"),                 // explicit Shopify app proxy base
 ).distinct()

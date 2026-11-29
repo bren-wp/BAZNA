@@ -101,6 +101,12 @@ final class BaznaController extends ControllerBase {
     });
   }
 
+  public function archivePage(): Response {
+    return $this->safe(fn(Core $c) => $this->result('text/html; charset=utf-8',
+      $c->publicArchiveHtml(), 200,
+      ['Content-Security-Policy' => "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'"]));
+  }
+
   public function catalog(): Response {
     return $this->safe(function(Core $c): Response {
       $name = Core::esc('BAZNA — Bazne cijene');

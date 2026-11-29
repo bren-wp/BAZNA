@@ -63,6 +63,13 @@ bazna.catalog:
   requirements:
     _permission: 'access content'
   methods: [GET]
+bazna.archive_page:
+  path: '/bazna/arhiva'
+  defaults:
+    _controller: '\Drupal\bazna\Controller\BaznaController::archivePage'
+  requirements:
+    _permission: 'access content'
+  methods: [GET]
 bazna.admin:
   path: '/admin/config/services/bazna'
   defaults:

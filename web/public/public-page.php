@@ -18,7 +18,7 @@ header("Content-Security-Policy: default-src 'none'; style-src 'self'; base-uri 
 <p class="bazna-muted">Datum posljednje objave: <?= bazna_html((string) ($records['published_at'] ?? 'nije objavljeno')) ?>. Iznosi su informativni, a povijesne vrijednosti moraju biti provjerene.</p>
 <?php if ($isArchive): ?>
 <div class="bazna-panel"><h2>Prethodne objave</h2>
-<?php foreach ($core->archives() as $entry): ?><p><a href="<?= bazna_html($entry['url']) ?>"><?= bazna_html($entry['date'] . ' · ' . $entry['kind'] . ' · CSV') ?></a></p><?php endforeach; ?>
+<?php foreach ($core->archives() as $entry): ?><p><a href="<?= bazna_html($entry['url']) ?>"><?= bazna_html($entry['date'] . ' · ' . $entry['kind'] . ' · ' . $entry['outlet'] . ' · ' . strtoupper($entry['format'])) ?></a></p><?php endforeach; ?>
 </div>
 <?php else: ?>
 <?php $outletPart = $outlet === '' ? '' : '&oznaka=' . rawurlencode($outlet);

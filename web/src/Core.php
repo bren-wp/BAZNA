@@ -1127,6 +1127,34 @@ final class Core
         return ['filename' => $name, 'body' => $body, 'format' => $format];
     }
 
+    /** Public archive landing page using only published, validated archive links. */
+    public function publicArchiveHtml(): string
+    {
+        $html = '<!doctype html><html lang="hr"><head><meta charset="utf-8">' .
+            '<meta name="viewport" content="width=device-width, initial-scale=1">' .
+            '<title>BAZNA — Arhiva cjenika</title><style>' .
+            'body{background:#081525;color:#f6f8fc;font:16px system-ui;margin:0}' .
+            'main{max-width:900px;margin:auto;padding:20px}a{color:#ffb860}' .
+            'li{padding:10px;overflow-wrap:anywhere;border-bottom:1px solid #364b65}' .
+            '</style></head><body><main><h1>Arhiva javnih cjenika</h1>' .
+            '<p><a href="' . self::esc($this->link('bazna/cjenik')) . '">Aktualni cjenik</a></p>';
+        $entries = $this->archives();
+        if ($entries === []) {
+            $html .= '<p>Nema prethodnih objavljenih cjenika.</p>';
+        } else {
+            $html .= '<ul>';
+            foreach ($entries as $entry) {
+                $label = $entry['date'] . ' · ' . $entry['kind'] . ' · ' .
+                    $entry['outlet'] . ' · ' . strtoupper($entry['format']) .
+                    (!empty($entry['official']) ? ' · Službeni cjenik' : '');
+                $html .= '<li><a href="' . self::esc($entry['url']) . '">' .
+                    self::esc($label) . '</a></li>';
+            }
+            $html .= '</ul>';
+        }
+        return $html . '</main></body></html>';
+    }
+
     public function archives(): array
     {
         $out = [];
