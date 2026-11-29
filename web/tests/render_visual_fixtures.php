@@ -64,10 +64,11 @@ $stylesheet = 'file://' . realpath(dirname(__DIR__) . '/public/assets/bazna.css'
 $remoteCss = $core->link('bazna/assets/bazna.css');
 $adminTabs = [
     'pregled','proizvodi','usluge','na-upit','poslovnice','uvoz-izvoz',
-    'javni-cjenici','arhiva','postavke',
+    'javni-cjenici','arhiva','iznimke','postavke',
 ];
 foreach ($adminTabs as $tab) {
     $_GET = ['tab' => $tab, 'page' => '1'];
+    if ($tab === 'iznimke') $_GET += ['collection' => 'products', 'id' => 'pro-001', 'outlet' => ''];
     $_SESSION = ['admin' => true, 'csrf' => 'ci-demo-token'];
     $message = '';
     ob_start();
@@ -89,14 +90,17 @@ foreach (['cjenik', 'arhiva'] as $view) {
 // Joomla ADMIN page uses this exact AdminCatalog renderer and CSS file.
 // Only the Joomla CMS outer shell is a controlled stand-in here; Joomla
 // plugin installation/runtime still needs separate real-CMS verification.
-foreach (['proizvodi', 'usluge', 'na-upit', 'poslovnice'] as $tab) {
+foreach (['proizvodi', 'usluge', 'na-upit', 'poslovnice', 'iznimke'] as $tab) {
     $nav = '';
     foreach ($adminTabs as $item) {
         $nav .= '<a href="#"' . ($tab === $item ? ' aria-current="page"' : '') .
             '>' . Core::esc(ucfirst(str_replace('-', ' ', $item))) . '</a>';
     }
-    $fragment = AdminCatalog::render($tab, $core->read('draft.json'),
-        '?bazna=dashboard&tab='.$tab, '<input name="ci-token" value="qa">');
+    $fragment = $tab === 'iznimke'
+        ? AdminCatalog::renderExemptions($core, '?bazna=dashboard&tab=iznimke', '<input type="hidden" name="ci-token" value="qa">',
+            ['collection' => 'services', 'id' => 'svc-001', 'outlet' => ''])
+        : AdminCatalog::render($tab, $core->read('draft.json'),
+            '?bazna=dashboard&tab='.$tab, '<input name="ci-token" value="qa">');
     $html = '<!doctype html><html lang="hr"><head><meta charset="utf-8">' .
         '<meta name="viewport" content="width=device-width,initial-scale=1">' .
         '<title>BAZNA Joomla — ' . Core::esc($tab) . '</title>' .
@@ -117,4 +121,4 @@ function clearVisualFixture(string $dir): void {
     rmdir($dir);
 }
 clearVisualFixture($private);
-echo "PASS: 14 actual BAZNA web/joomla-shared UI fixtures rendered without sensitive values\n";
+echo "PASS: 17 actual BAZNA web/joomla-shared UI fixtures rendered without sensitive values\n";

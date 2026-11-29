@@ -141,8 +141,11 @@ try {
                 session_regenerate_id(true);
                 $message = 'Odjavljeni ste.';
             } elseif (($_SESSION['admin'] ?? false) &&
-                in_array($action, ['save', 'publish', 'save_item', 'delete_item'], true)) {
-                if ($action === 'save') {
+                in_array($action, ['save', 'publish', 'save_item', 'delete_item', 'record_exemption'], true)) {
+                if ($action === 'record_exemption') {
+                    AdminCatalog::recordExemption($core, $_POST, 'Web administrator (zajednički račun)');
+                    $message = 'Procjena je spremljena u privatni registar. Javni cjenik nije izmijenjen.';
+                } elseif ($action === 'save') {
                     $raw = (string) ($_POST['catalog'] ?? '');
                     if (strlen($raw) > 6 * 1024 * 1024) bazna_fail(413, 'Katalog je prevelik.');
                     $payload = json_decode($raw, true, 40, JSON_THROW_ON_ERROR);

@@ -872,6 +872,32 @@ final class Core
         return $result;
     }
 
+
+    /** Store this checkpoint outside the live catalog on trusted media. */
+    public function exemptionCheckpoint(): array
+    {
+        $register = $this->exemptionRegister();
+        return ['schema' => 1, 'site' => $this->base(), 'sequence' => count($register['events']),
+            'head' => $register['head']];
+    }
+
+    /** Verify an independently retained trusted prefix; later valid appends are allowed. */
+    public function verifyExemptionCheckpoint(array $checkpoint): array
+    {
+        $sequence = $checkpoint['sequence'] ?? null;
+        $head = $checkpoint['head'] ?? null;
+        if (($checkpoint['schema'] ?? null) !== 1 || ($checkpoint['site'] ?? null) !== $this->base() ||
+            !is_int($sequence) || $sequence < 0 || !is_string($head) || !preg_match('/^[a-f0-9]{64}$/D', $head)) {
+            throw new InvalidArgumentException('Neispravna neovisna kontrolna vrijednost.');
+        }
+        $register = $this->exemptionRegister();
+        $actual = $sequence === 0 ? str_repeat('0', 64) : ($register['events'][$sequence - 1]['hash'] ?? '');
+        if ($sequence > count($register['events']) || !hash_equals($head, $actual)) {
+            throw new RuntimeException('Registar ne odgovara neovisno spremljenoj kontrolnoj vrijednosti.');
+        }
+        return ['verified_prefix' => $sequence, 'current_sequence' => count($register['events']), 'head' => $register['head']];
+    }
+
     public function recoverPublication(): void
     {
         $this->catalogTransaction(static function (): void {});

@@ -45,7 +45,7 @@ jobs:
         run: php shopify/tests/test_proxy.php
       - name: Shopify signed privacy compliance and erasure tests
         run: php shopify/tests/test_webhooks.php
-      - name: Render PHP/Joomla shared UI and test 14 pages at 13 viewport sizes
+      - name: Render PHP/Joomla shared UI and test 17 pages at 13 viewport sizes
         shell: bash
         run: |
           set -euo pipefail

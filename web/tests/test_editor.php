@@ -218,6 +218,34 @@ $patch['expected_revision'] = $changed['revision'];
 $patch['historical_verified'] = true;
 [$status, $ignored] = $core->syncDraftRequest('POST', true, $auth, $tokenHash, json_encode($patch));
 verifyEditor($status === 400 && $core->read('draft.json') === $draftBefore, 'sync rejects evidence injection');
+// Real shared exemption form and handler; no publication side effects.
+$state = $core->exemptionAssessmentStatus('products', 'sku-a', 'RI-01', 'display');
+$initialRegister = $core->exemptionRegister();
+$html = AdminCatalog::renderExemptions($core, '?tab=iznimke', '<input name="_csrf" value="test-token">',
+    ['collection' => 'products', 'id' => 'sku-a', 'outlet' => 'RI-01']);
+verifyEditor(str_contains($html, 'Isticanje bazne cijene (1583)') && str_contains($html, 'Objava cjenika (1584)') &&
+    str_contains($html, 'test-token') && str_contains($html, 'record_exemption'), 'Two separate private review forms');
+$post = ['collection' => 'products', 'id' => 'sku-a', 'outlet' => 'RI-01', 'obligation' => 'display',
+    'row_revision' => $state['row_revision'], 'register_head' => $state['register_head'], 'reason' => 'none',
+    'evidence' => 'Provjera <script>alert(1)</script>', 'legal_act' => '',
+    'facts' => ['consumer_offer' => 'yes', 'merchant_website' => 'yes']];
+$event = AdminCatalog::recordExemption($core, $post, 'fixture-admin');
+verifyEditor($event['assessment']['status'] === 'required' && $core->read('published.json') === $publishedBefore,
+    'Recording an assessment never changes the public catalog');
+$html = AdminCatalog::renderExemptions($core, '?tab=iznimke', '', $post);
+verifyEditor(str_contains($html, '&lt;script&gt;') && !str_contains($html, '<script>'), 'Private evidence escaped');
+$checkpoint = $core->exemptionCheckpoint();
+$state = $core->exemptionAssessmentStatus('products', 'sku-a', 'RI-01', 'publication');
+$post['obligation'] = 'publication';
+$post['register_head'] = $state['register_head'];
+AdminCatalog::recordExemption($core, $post, 'fixture-admin');
+verifyEditor($core->verifyExemptionCheckpoint($checkpoint)['current_sequence'] === 2, 'Trusted prefix survives valid append');
+$latestRegister = $core->exemptionRegister();
+$core->write('legal-exemptions.json', $initialRegister);
+$blocked = false;
+try { $core->verifyExemptionCheckpoint($checkpoint); } catch (RuntimeException $ignored) { $blocked = true; }
+verifyEditor($blocked, 'A valid but older register is rejected by an external checkpoint');
+$core->write('legal-exemptions.json', $latestRegister);
 function removeEditorTest(string $folder): void {
     foreach (scandir($folder) ?: [] as $entry) {
         if ($entry === '.' || $entry === '..') continue;

@@ -8,7 +8,15 @@ use Brendigo\Bazna\Core;
 try {
     $core = new Core((string) getenv('BAZNA_PRIVATE_DIR'), (string) getenv('BAZNA_PUBLIC_URL'));
     $core->ensurePrivate();
-    if ($argc === 6 && $argv[1] === 'status') {
+    if ($argc === 2 && $argv[1] === 'checkpoint') {
+        $result = $core->exemptionCheckpoint();
+    } elseif ($argc === 2 && $argv[1] === 'verify-checkpoint') {
+        $bytes = stream_get_contents(STDIN, 4097);
+        if (!is_string($bytes) || strlen($bytes) > 4096) throw new RuntimeException('Neispravna kontrolna vrijednost.');
+        $input = json_decode($bytes, true, 8, JSON_THROW_ON_ERROR);
+        if (!is_array($input)) throw new RuntimeException('Neispravna kontrolna vrijednost.');
+        $result = $core->verifyExemptionCheckpoint($input);
+    } elseif ($argc === 6 && $argv[1] === 'status') {
         $result = $core->exemptionAssessmentStatus($argv[2], $argv[3], $argv[4], $argv[5]);
     } elseif ($argc === 6 && $argv[1] === 'record') {
         // Read evidence and optimistic revisions from private STDIN, never argv.

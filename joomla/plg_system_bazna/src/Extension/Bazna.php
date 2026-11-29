@@ -128,8 +128,11 @@ final class Bazna extends CMSPlugin implements SubscriberInterface
                 return;
             }
             $action = $app->input->post->getCmd('action');
-            if (in_array($action, ['save', 'publish', 'save_item', 'delete_item'], true)) {
-                if ($action === 'save') {
+            if (in_array($action, ['save', 'publish', 'save_item', 'delete_item', 'record_exemption'], true)) {
+                if ($action === 'record_exemption') {
+                    AdminCatalog::recordExemption($core, $_POST, 'Joomla administrator #' . (int) $app->getIdentity()->id);
+                    $status = 'Procjena je spremljena u privatni registar. Javni cjenik nije izmijenjen.';
+                } elseif ($action === 'save') {
                     $raw = $app->input->post->get('catalog', '', 'raw');
                     if (!is_string($raw) || strlen($raw) > 6 * 1024 * 1024) throw new \InvalidArgumentException('Neispravan katalog.');
                     $catalog = json_decode($raw, true, 40, JSON_THROW_ON_ERROR);
@@ -168,7 +171,7 @@ final class Bazna extends CMSPlugin implements SubscriberInterface
         $links = ['pregled' => 'Pregled', 'proizvodi' => 'Proizvodi',
             'usluge' => 'Usluge', 'na-upit' => 'Cijena na upit', 'poslovnice' => 'Poslovnice',
             'uvoz-izvoz' => 'Uvoz/Izvoz', 'javni-cjenici' => 'Javni cjenici',
-            'arhiva' => 'Arhiva', 'postavke' => 'Postavke'];
+            'arhiva' => 'Arhiva', 'iznimke' => 'Zakonske iznimke', 'postavke' => 'Postavke'];
         if (!isset($links[$tab])) $tab = 'pregled';
         header('Content-Type: text/html; charset=utf-8');
         echo '<!doctype html><html lang="hr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">';
@@ -187,6 +190,10 @@ final class Bazna extends CMSPlugin implements SubscriberInterface
                 \Joomla\CMS\HTML\HTMLHelper::_('form.token'),
                 $app->input->getInt('page', 1)
             );
+        } elseif ($tab === 'iznimke') {
+            header('Cache-Control: private, no-store, max-age=0');
+            echo AdminCatalog::renderExemptions($core, '?bazna=dashboard&tab=iznimke',
+                \Joomla\CMS\HTML\HTMLHelper::_('form.token'), $_GET);
         } elseif ($tab === 'uvoz-izvoz') {
             $json = json_encode(array_intersect_key($draft, array_flip(['products','services','outlets','on_request'])),
                 JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);

@@ -16,7 +16,7 @@ if (!fromArg || !toArg) throw new Error("Expected FIXTURE_DIR and OUTPUT_DIR");
 const source = resolve(fromArg), output = resolve(toArg);
 await mkdir(output,{recursive:true});
 const fixtures = (await readdir(source)).filter(n => /^(web|joomla)-[\w-]+\.html$/.test(n)).sort();
-if (fixtures.length !== 15) throw new Error("Expected 15 PHP/Joomla fixture pages, got "+fixtures.length);
+if (fixtures.length !== 17) throw new Error("Expected 17 PHP/Joomla fixture pages, got "+fixtures.length);
 const widths = [240,280,320,360,393,411,480,600,720,782,1024,1280,1920];
 const profile = await mkdtemp(join(tmpdir(),"bazna-responsive-"));
 const browser = spawn(process.env.CHROME_BIN || "google-chrome",[
@@ -127,7 +127,7 @@ try {
       if(result.offenders.length)failed.push("clipped "+JSON.stringify(result.offenders.slice(0,5)));
       if(result.undersized.length)failed.push("small controls "+JSON.stringify(result.undersized.slice(0,5)));
       if(result.hasLegacyBrand)failed.push("visible legacy branding");
-      if(!fixture.includes("public-")&&result.nav!==9)failed.push("missing BAZNA admin tabs");
+      if(!fixture.includes("public-")&&result.nav!==10)failed.push("missing BAZNA admin tabs");
       if(/^(web|joomla)-(proizvodi|usluge|poslovnice)\.html$/.test(fixture)&&result.forms<2)
         failed.push("missing create/edit forms");
       const screenshot=await cdp("Page.captureScreenshot",{
@@ -147,7 +147,7 @@ try {
   }
   await writeFile(join(output,"platform-responsive-report.json"),JSON.stringify(report,null,2));
   if(errors.length)throw new Error(errors.join("\n"));
-  console.log("PASS: 14 BAZNA screens x 13 viewports = 182 independently captured screenshots");
+  console.log("PASS: 17 BAZNA screens x 13 viewports = 221 independently captured screenshots");
 }finally{
   if(socket?.readyState===WebSocket.OPEN)socket.close();
   browser.kill("SIGTERM");

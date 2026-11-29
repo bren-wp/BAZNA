@@ -7,7 +7,7 @@ $tabs = [
     'na-upit' => 'Cijena na upit',
     'poslovnice' => 'Poslovnice', 'uvoz-izvoz' => 'Uvoz/Izvoz',
     'javni-cjenici' => 'Javni cjenici', 'arhiva' => 'Arhiva',
-    'postavke' => 'Postavke',
+    'iznimke' => 'Zakonske iznimke', 'postavke' => 'Postavke',
 ];
 $tab = (string) ($_GET['tab'] ?? 'pregled');
 if (!isset($tabs[$tab])) $tab = 'pregled';
@@ -61,6 +61,9 @@ header("Content-Security-Policy: default-src 'none'; style-src 'self'; form-acti
     '<input type="hidden" name="_csrf" value="' . bazna_html($csrf) . '">',
     (int) ($_GET['page'] ?? 1)
 ) ?>
+<?php elseif ($tab === 'iznimke'): ?>
+<?= \Brendigo\Bazna\AdminCatalog::renderExemptions($core, $core->link('bazna/admin?tab=iznimke'),
+    '<input type="hidden" name="_csrf" value="' . bazna_html($csrf) . '">', $_GET) ?>
 <?php elseif ($tab === 'uvoz-izvoz'): ?>
 <section class="bazna-panel"><h2>Uvoz i izvoz cjelokupnog kataloga</h2>
 <p>Za uobičajeno uređivanje koristite kartice Proizvodi, Usluge i Poslovnice. Uvoz zahtijeva provjerene bazne cijene.</p>
