@@ -3,4 +3,4 @@ type: module
 description: 'Upravljanje povijesnim baznim cijenama, javni cjenici i CSV/XML izvoz prema NN 132/2026.'
 package: 'BAZNA'
 core_version_requirement: '^10.3 || ^11'
-version: '1.1.8'
+version: '1.1.9'
