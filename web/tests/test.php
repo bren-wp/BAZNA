@@ -64,6 +64,33 @@ $autoSecond = $automated->publish(true, true);
 check($autoSecond['publication_sequence'] === 2 &&
     count($automated->archives()) > 0,
     'Real verified change automatically publishes and archives replaced version');
+// New strict snapshots bind file names to publication-time store metadata.
+$placeCore = new Core($root . '/place-metadata', 'https://primjer.hr');
+$placeCore->ensurePrivate();
+$placeCore->saveDraft(['products' => [$autoProduct], 'services' => [$autoService],
+    'outlets' => [['code'=>'RI-01','name'=>'Rijeka','address'=>'Rijeka 2','type'=>'trgovina']],
+    'on_request' => []]);
+putenv('BAZNA_MAIN_STORE_TYPE=webshop');
+putenv('BAZNA_MAIN_STORE_ADDRESS=Rijeka 1');
+putenv('BAZNA_MAIN_STORE_CODE=001');
+$firstPlace = $placeCore->publish(true, true);
+$oldName = $placeCore->officialFilename('proizvodi', 'csv');
+$oldBody = $placeCore->officialCsv('proizvodi');
+check(str_contains($oldName, 'webshop_rijeka-1_001_ROBA_'), 'Strict publication stores actual main place metadata');
+putenv('BAZNA_MAIN_STORE_ADDRESS=Rijeka 3');
+check($placeCore->officialFilename('proizvodi', 'csv') === $oldName,
+    'Configuration change cannot rename the current committed publication');
+$secondPlace = $placeCore->publish(true, true);
+check($secondPlace['publication_sequence'] === $firstPlace['publication_sequence'] + 1 &&
+    str_contains($placeCore->officialFilename('proizvodi', 'csv'), 'webshop_rijeka-3_001_ROBA_'),
+    'Changed official location creates a new generation');
+check($placeCore->publish(true, true) === $secondPlace, 'Identical metadata is idempotent');
+check($placeCore->officialFilename('proizvodi', 'csv', '', $firstPlace) === $oldName &&
+    $placeCore->officialCsv('proizvodi', '', $firstPlace) === $oldBody,
+    'Previous official filename and contents remain immutable');
+putenv('BAZNA_MAIN_STORE_TYPE');
+putenv('BAZNA_MAIN_STORE_ADDRESS');
+putenv('BAZNA_MAIN_STORE_CODE');
 putenv('BAZNA_TRADER_OIB');
 $core = new Core($storage, 'https://primjer.hr');
 $core->ensurePrivate();

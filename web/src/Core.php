@@ -966,6 +966,16 @@ final class Core
             }
             $existing = $this->read('published.json');
             $identity = $this->officialIdentity();
+            // Freeze the actual main-place identity for new strict publications.
+            // Legacy non-strict snapshots retain their historical fallback.
+            $mainStore = null;
+            if ($this->traderConfiguration !== null || ($requireOfficial && $catalog['outlets'] !== [])) {
+                $mainStore = [
+                    'type' => $this->traderSetting('BAZNA_MAIN_STORE_TYPE'),
+                    'address' => $this->traderSetting('BAZNA_MAIN_STORE_ADDRESS'),
+                    'code' => $this->traderSetting('BAZNA_MAIN_STORE_CODE'),
+                ];
+            }
             if ($requireOfficial) {
                 if ($identity === '') {
                     throw new RuntimeException('Objava službenog cjenika nije moguća bez valjanog OIB-a ili matičnog broja.');
@@ -986,6 +996,7 @@ final class Core
                         $candidate = $catalog;
                         $candidate['published_at'] = gmdate('c');
                         $candidate['official_identity'] = $identity;
+                        if ($mainStore !== null) $candidate['official_main_store'] = $mainStore;
                         $this->officialFilename($kind, 'csv', $outlet, $candidate);
                     }
                 }
@@ -994,7 +1005,8 @@ final class Core
             // scheduled run, including when verified identity remains stable.
             if ($onlyWhenChanged && isset($existing['published_at']) &&
                 array_intersect_key($existing, $catalog) === $catalog &&
-                ($existing['official_identity'] ?? '') === $identity) {
+                ($existing['official_identity'] ?? '') === $identity &&
+                ($existing['official_main_store'] ?? null) === $mainStore) {
                 return $existing;
             }
             $timestamp = gmdate('c');
@@ -1018,13 +1030,7 @@ final class Core
             // Monotonic per-store publication sequence, retained with each snapshot.
             $catalog['publication_sequence'] = max(1, (int) ($existing['publication_sequence'] ?? 0) + 1);
             $catalog['official_identity'] = $identity;
-            if ($this->traderConfiguration !== null) {
-                $catalog['official_main_store'] = [
-                    'type' => $this->traderSetting('BAZNA_MAIN_STORE_TYPE'),
-                    'address' => $this->traderSetting('BAZNA_MAIN_STORE_ADDRESS'),
-                    'code' => $this->traderSetting('BAZNA_MAIN_STORE_CODE'),
-                ];
-            }
+            if ($mainStore !== null) $catalog['official_main_store'] = $mainStore;
             $this->write('publication-next.json', $catalog);
             $this->write('publication-history.json', $history);
             $this->write('publication-pending.json', [

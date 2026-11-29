@@ -136,3 +136,8 @@ Existing public routes, storage schemas and package identity are intentionally p
 
 ## BAZNA 1.5.27 candidate preparation
 - Prepare 1.5.27 Android/WordPress, Android versionCode 30, Windows 0.10.13 and shared PHP adapters 1.1.8. Existing application identifiers, storage schemas and previous release assets unchanged. Release automation retains all 17 assets and candidate labeling, now requiring matching core regression. Final CI, signed AAB, live native Commerce acceptance and stable promotion not yet confirmed.
+
+## Legal and production acceptance 1.5.27
+- Rechecked enacted NN 132/2026 articles 3–7. WordPress publication scheduling now uses Europe/Zagreb rather than the site's arbitrary display timezone; an effective 10:30 cap leaves 30 minutes before the statutory 11:00 deadline. Existing stored time is retained. Tests cover invalid/late inputs and winter/summer offsets. This reduces scheduling risk but does not guarantee execution by deadline: actual cron availability, publication failures and merchant changes still require monitoring.
+- README replaces promotional mockup with verified artifact gallery (run 46319263025, artifact 15333427004, 17 fixture screens × 13 viewports), adds private reviews, clarifies authorized editing. Actual images are in expiring GitHub Actions artifact, not permanently embedded in repository. Real live-install captures, original RGB parity and store review still open.
+- Previous candidate d8e20a7 had successful WordPress, source audit, shared PHP and core regression; Android/Windows pending when inspected. New commit requires CI again. Preserve 24 gates. No claim of stable release or legal certification.

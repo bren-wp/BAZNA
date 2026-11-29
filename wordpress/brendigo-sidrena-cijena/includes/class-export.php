@@ -569,7 +569,7 @@ class Brendigo_Sidrena_Cijena_Export {
 		}
 
 		$dt = new DateTimeImmutable( '@' . $timestamp );
-		$dt = $dt->setTimezone( wp_timezone() );
+		$dt = $dt->setTimezone( Brendigo_Sidrena_Cijena_Legal::publication_timezone() );
 		return $timestamp === $this->daily_timestamp_for_date( $dt->format( 'Y-m-d' ) );
 	}
 
@@ -579,7 +579,7 @@ class Brendigo_Sidrena_Cijena_Export {
 	 * @return int
 	 */
 	private function next_daily_timestamp() {
-		$tz    = wp_timezone();
+		$tz    = Brendigo_Sidrena_Cijena_Legal::publication_timezone();
 		$now   = new DateTimeImmutable( 'now', $tz );
 		$today = $now->format( 'Y-m-d' );
 		$next  = $this->daily_timestamp_for_date( $today );
@@ -599,7 +599,7 @@ class Brendigo_Sidrena_Cijena_Export {
 	 * @return int
 	 */
 	public function get_previous_daily_timestamp() {
-		$tz    = wp_timezone();
+		$tz    = Brendigo_Sidrena_Cijena_Legal::publication_timezone();
 		$now   = new DateTimeImmutable( 'now', $tz );
 		$today = $this->daily_timestamp_for_date( $now->format( 'Y-m-d' ) );
 
@@ -612,14 +612,14 @@ class Brendigo_Sidrena_Cijena_Export {
 	}
 
 	/**
-	 * Convert one local calendar date plus the configured HH:MM into UTC epoch.
+	 * Convert one Croatian calendar date plus the effective publication slot into UTC epoch.
 	 *
 	 * @param string $date Local Y-m-d date.
 	 * @return int
 	 */
 	private function daily_timestamp_for_date( $date ) {
 		$time = Brendigo_Sidrena_Cijena_Settings::instance()->daily_time();
-		$dt   = new DateTimeImmutable( $date . ' ' . $time . ':00', wp_timezone() );
+		$dt   = new DateTimeImmutable( $date . ' ' . $time . ':00', Brendigo_Sidrena_Cijena_Legal::publication_timezone() );
 		return $dt->getTimestamp();
 	}
 

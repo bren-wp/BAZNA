@@ -96,3 +96,13 @@ $assessment(array_replace($base, ['consumer_offer' => false, 'reason' => 'busine
 $assessment($base + ['reason' => 'hotel'], 'display', 'review_required');
 $assessment(array_replace($personal, ['evidence' => '']), 'display', 'review_required');
 echo "PASS: HOK obligation-specific advisory exemption assessment; cross-platform parity and fail-closed cases\n";
+
+$legal = 'Brendigo_Sidrena_Cijena_Legal';
+foreach ( ['00:00'=>'00:00','07:00'=>'07:00','10:30'=>'10:30','10:31'=>'10:30','11:00'=>'10:30','23:59'=>'10:30','25:00'=>'07:00'] as $input => $expected ) {
+    sidrena_expect( $legal::effective_publication_time($input) === $expected, 'Publication deadline safety slot: ' . $input );
+}
+$timezone = $legal::publication_timezone();
+sidrena_expect($timezone->getName() === 'Europe/Zagreb', 'Legal clock independent of server timezone');
+sidrena_expect((new DateTimeImmutable('2026-01-15 10:30:00',$timezone))->format('P') === '+01:00', 'Winter Croatian legal time');
+sidrena_expect((new DateTimeImmutable('2026-07-15 10:30:00',$timezone))->format('P') === '+02:00', 'Summer Croatian legal time');
+echo "PASS: Croatian publication clock and deadline safety slot\n";
