@@ -10,7 +10,7 @@ BAZNA objedinjuje upravljanje proizvodima, uslugama, baznim cijenama i javnim cj
 
 <p align="center"><a href="https://github.com/bren-wp/BAZNA/releases"><strong>Preuzmite BAZNA</strong></a> · <a href="https://wordpress.org/plugins/brendigo-sidrena-cijena/">WordPress dodatak</a> · <a href="#odaberite-svoju-platformu">Odaberite platformu</a></p>
 
-**1.5.25** · [Preuzmite dostupna izdanja](https://github.com/bren-wp/BAZNA/releases)
+**1.5.26** · [Preuzmite dostupna izdanja](https://github.com/bren-wp/BAZNA/releases)
 
 ## Sve cijene na jednom mjestu
 
