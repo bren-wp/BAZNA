@@ -6,6 +6,7 @@ on:
       - 'android/**'
       - 'tools/audit_android.py'
       - 'tools/run_android_responsive.sh'
+      - 'tools/run_gradle_with_rate_limit_retry.sh'
       - '.github/workflows/android-ci.yml'
   push:
     branches: [main]
@@ -51,7 +52,7 @@ jobs:
           python3 ../tools/audit_android.py
           python3 ../tools/check_android_play_readiness.py
       - name: Unit tests, lint, installable debug APK, release AAB
-        run: gradle --no-daemon --stacktrace :app:testDebugUnitTest :app:lintDebug :app:assembleDebug :app:bundleRelease
+        run: bash ../tools/run_gradle_with_rate_limit_retry.sh --no-daemon --stacktrace :app:testDebugUnitTest :app:lintDebug :app:assembleDebug :app:bundleRelease
       - name: Verify generated app identity and release version
         run: |
           set -euo pipefail
@@ -106,7 +107,7 @@ jobs:
           gradle-version: '9.9.3'
       - name: Build real device instrumentation APK
         working-directory: android
-        run: gradle --no-daemon :app:assembleDebug :app:assembleDebugAndroidTest
+        run: bash ../tools/run_gradle_with_rate_limit_retry.sh --no-daemon :app:assembleDebug :app:assembleDebugAndroidTest
       - name: Exercise all twelve Compose screens and capture per-size screenshots
         uses: reactivecircus/android-emulator-runner@v2
         with:

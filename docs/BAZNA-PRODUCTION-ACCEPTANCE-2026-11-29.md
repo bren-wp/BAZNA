@@ -77,3 +77,6 @@ Existing public routes, storage schemas and package identity are intentionally p
 ## Encrypted catalog backup and scheduled invocation
 - New backups default to schema 2 AES-256-GCM per file with HKDF-separated encryption key, fresh nonce, full tag and site/filename binding. Manifest HMAC covers ciphertext checksums and sizes. Legacy schema 1 remains readable. Restore verifies ciphertext again before decrypting into an isolated new directory.
 - CLI daily command supports operator scheduling, verifies an existing dated copy and does not prune. Tests exercise ciphertext tampering and legacy recovery. No system scheduler has been installed, no offsite medium has been independently verified, and CMS database/configuration/credentials are not covered.
+
+## CI dependency transport resilience
+- Run 46295383655 failed at configuration with Maven Central HTTP 429 resolving kotlin-reflect 2.4.21. Android build and instrumentation build now share a bounded rate-limit retry script. Genuine build/test errors return immediately; no compiler/lint/test or artifact check is disabled and no alternate repository is introduced.
