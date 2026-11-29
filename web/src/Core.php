@@ -276,6 +276,7 @@ final class Core
             throw new RuntimeException('Nije moguće zaključati BAZNA katalog.');
         }
         try {
+            $this->recoverPublicationLocked();
             return $action();
         } finally {
             flock($handle, LOCK_UN);
@@ -501,6 +502,57 @@ final class Core
      * No website traffic or WP-Cron is needed when a server scheduler invokes
      * bin/publish.php periodically.
      */
+    /** Complete a durable publication intent before another writer proceeds.
+     * Each component remains separately bounded by the legacy JSON size limit.
+     * The marker contains only checksums, never duplicate catalog contents.
+     */
+    public function recoverPublication(): void
+    {
+        $this->catalogTransaction(static function (): void {});
+    }
+
+    private function recoverPublicationLocked(): void
+    {
+        $marker = $this->file('publication-pending.json');
+        if (!is_file($marker)) return;
+        $intent = $this->read('publication-pending.json');
+        $archive = $intent['archive_file'] ?? '';
+        if (($intent['schema'] ?? null) !== 1 || !is_string($archive) ||
+            ($archive !== '' && !preg_match('/^archive-[0-9]{14}-[a-f0-9]{12}\.json$/D', $archive))) {
+            throw new RuntimeException('Neispravan zapis oporavka objave.');
+        }
+        foreach (['before', 'next', 'history'] as $key) {
+            if (!is_string($intent[$key] ?? null) ||
+                !preg_match('/^[a-f0-9]{64}$/D', $intent[$key])) {
+                throw new RuntimeException('Neispravna kontrolna vrijednost oporavka.');
+            }
+        }
+        foreach (['publication-next.json', 'publication-history.json'] as $file) {
+            if (!is_file($this->file($file))) throw new RuntimeException('Nedostaje zapis oporavka objave.');
+        }
+        $next = $this->read('publication-next.json');
+        $history = $this->read('publication-history.json');
+        $current = $this->read('published.json');
+        $currentHash = self::draftRevision($current);
+        if (!hash_equals($intent['next'], self::draftRevision($next)) ||
+            !hash_equals($intent['history'], self::draftRevision($history)) ||
+            (!hash_equals($intent['before'], $currentHash) && !hash_equals($intent['next'], $currentHash)) ||
+            !isset($next['published_at'], $next['publication_sequence'])) {
+            throw new RuntimeException('Integritet nedovršene objave nije potvrđen.');
+        }
+        if ($archive !== '' && (!is_file($this->file($archive)) ||
+            !hash_equals($intent['before'], self::draftRevision($this->read($archive))))) {
+            throw new RuntimeException('Izvorni arhivski cjenik nije potvrđen.');
+        }
+        // Index is installed first, so a newly visible publication always has
+        // a reachable predecessor. Replaying these writes is idempotent.
+        $this->write('archive.json', $history);
+        $this->write('published.json', $next);
+        if (!unlink($marker)) throw new RuntimeException('Oporavak objave nije zaključen.');
+        // Staging files may remain after a crash; without a marker they are
+        // inert and will be replaced by the next publication.
+    }
+
     public function publish(bool $onlyWhenChanged = false, bool $requireOfficial = false): array
     {
         return $this->catalogTransaction(function () use ($onlyWhenChanged, $requireOfficial): array {
@@ -557,8 +609,9 @@ final class Core
             // Retain archives indefinitely until merchant-supervised legal
             // retention review. Prevent two concurrent publishes from losing
             // one archive-index update.
+            $history = $this->read('archive.json');
+            $archiveFile = '';
             if (isset($existing['published_at'])) {
-                $history = $this->read('archive.json');
                 $versions = $history['versions'] ?? [];
                 $archiveId = gmdate('YmdHis') . '-' . bin2hex(random_bytes(6));
                 $archiveFile = 'archive-' . $archiveId . '.json';
@@ -568,13 +621,20 @@ final class Core
                     'published_at' => $existing['published_at'],
                 ]);
                 $history['versions'] = $versions;
-                $this->write('archive.json', $history);
             }
             $catalog['published_at'] = $timestamp;
             // Monotonic per-store publication sequence, retained with each snapshot.
             $catalog['publication_sequence'] = max(1, (int) ($existing['publication_sequence'] ?? 0) + 1);
             $catalog['official_identity'] = $identity;
-            $this->write('published.json', $catalog);
+            $this->write('publication-next.json', $catalog);
+            $this->write('publication-history.json', $history);
+            $this->write('publication-pending.json', [
+                'schema' => 1, 'archive_file' => $archiveFile,
+                'before' => self::draftRevision($existing),
+                'next' => self::draftRevision($catalog),
+                'history' => self::draftRevision($history),
+            ]);
+            $this->recoverPublicationLocked();
             return $catalog;
         });
     }

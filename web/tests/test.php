@@ -412,6 +412,40 @@ check(!str_contains($core->archiveCsv($matches[1], 'proizvodi'), 'Arhiva cjenika
     'Published archives never disclose documentary source identifiers');
 check(str_contains($core->archiveCsv($matches[1], 'proizvodi'), '5,99'),
     'archive link remains stable after another publication');
+// Emulate process interruption after durable intent and archive file,
+// before replacing the public pointer; then verify repeatable recovery.
+$recovery = new Core($root . '/recovery', 'https://primjer.hr');
+$recovery->saveDraft(['products' => [['id' => 'recovery-a', 'naziv' => 'Artikl',
+    'maloprodajna_cijena' => '5,00']]]);
+$old = $recovery->publish();
+$next = $old;
+$next['products'][0]['maloprodajna_cijena'] = '6,00';
+$next['publication_sequence']++;
+$archiveId = '20261129180000-abcdef123456';
+$file = 'archive-' . $archiveId . '.json';
+$history = $recovery->read('archive.json');
+$history['versions'] = [['id' => $archiveId, 'file' => $file, 'published_at' => $old['published_at']]];
+$recovery->write($file, $old);
+$recovery->write('publication-next.json', $next);
+$recovery->write('publication-history.json', $history);
+$intent = ['schema' => 1, 'archive_file' => $file,
+    'before' => Core::draftRevision($old), 'next' => Core::draftRevision($next),
+    'history' => Core::draftRevision($history)];
+$recovery->write('publication-pending.json', $intent);
+$bad = $next;
+$bad['products'][0]['maloprodajna_cijena'] = '99,00';
+$recovery->write('publication-next.json', $bad);
+$blocked = false;
+try { $recovery->recoverPublication(); } catch (RuntimeException $ignored) { $blocked = true; }
+check($blocked && $recovery->read('published.json') === $old,
+    'Corrupt staged publication fails closed');
+$recovery->write('publication-next.json', $next);
+$recovery->recoverPublication();
+$recovery->recoverPublication();
+check($recovery->read('published.json') === $next &&
+    $recovery->archiveSnapshot($archiveId) === $old &&
+    $recovery->read('archive.json') === $history,
+    'Interrupted publication recovers once with original archive intact');
 $remove = static function ($dir) use (&$remove): void {
     foreach (scandir($dir) ?: [] as $part) {
         if ($part === '.' || $part === '..') continue;

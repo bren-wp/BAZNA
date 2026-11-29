@@ -61,3 +61,7 @@ Existing public routes, storage schemas and package identity are intentionally p
 ## Android private price draft
 - Native Settings dialog implements explicit same-origin private price GET/POST for WordPress and Web/Joomla/Drupal, with transient credentials, bounded responses, no redirects and no automatic retry. On uncertain write result the draft is discarded and must be fetched again.
 - No WooCommerce or Shopify write capability is advertised. Real CMS authentication, Compose screenshot acceptance, Android unit/compile/lint and device tests are required before release. WordPress private endpoint currently uses pretty REST permalinks.
+
+## Publication recovery intent
+- Shared PHP Core stages next snapshot and archive index, stores a separate checksum intent, and replays the operation under the catalog lock before subsequent writes. Prior snapshot is verified before replacement, corrupted staging fails closed, archive index precedes the public pointer.
+- Offline tests simulate interruption and staging corruption. This is process-interruption recovery, not independently authenticated backup, physical power-loss durability or distributed rollback resistance; directory fsync and independent backup/restore acceptance remain open. Read-only traffic keeps the last committed pointer until recovery or a subsequent writer.
