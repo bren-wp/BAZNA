@@ -88,6 +88,26 @@ check($placeCore->publish(true, true) === $secondPlace, 'Identical metadata is i
 check($placeCore->officialFilename('proizvodi', 'csv', '', $firstPlace) === $oldName &&
     $placeCore->officialCsv('proizvodi', '', $firstPlace) === $oldBody,
     'Previous official filename and contents remain immutable');
+// A damaged archive must never be served or certified in a new backup.
+$placeEntry = $placeCore->read('archive.json')['versions'][0];
+check($placeEntry['snapshot_sha256'] === Core::draftRevision($firstPlace),
+    'New archive retains publication checksum');
+check($placeCore->officialArchive($placeEntry['id'], 'proizvodi', 'csv')['body'] === $oldBody,
+    'Verified archive keeps original price payload');
+$changed = $firstPlace;
+$changed['products'][0]['maloprodajna_cijena'] = '99,00';
+$placeCore->write($placeEntry['file'], $changed);
+$blocked = false;
+try { $placeCore->archiveSnapshot($placeEntry['id']); } catch (RuntimeException $ignored) { $blocked = true; }
+check($blocked && $placeCore->archives() === [], 'Tampered archive is rejected, not advertised as valid');
+$blocked = false;
+try { $placeCore->createIndependentBackup($root . '/damaged-archive-copy', random_bytes(32)); }
+catch (RuntimeException $ignored) { $blocked = true; }
+check($blocked && $placeCore->read('published.json') === $secondPlace,
+    'Damaged archive cannot be certified in a new backup; current publication preserved');
+$placeCore->write($placeEntry['file'], $firstPlace);
+check($placeCore->archiveSnapshot($placeEntry['id']) === $firstPlace &&
+    count($placeCore->archives()) > 0, 'Restoring original archive recovers access');
 putenv('BAZNA_MAIN_STORE_TYPE');
 putenv('BAZNA_MAIN_STORE_ADDRESS');
 putenv('BAZNA_MAIN_STORE_CODE');

@@ -542,6 +542,7 @@ final class Core
                     ($entry['file'] ?? '') !== 'archive-' . $id . '.json') {
                     throw new RuntimeException('Neispravan indeks arhive.');
                 }
+                $this->indexedArchiveSnapshot($entry);
                 $names[] = $entry['file'];
             }
             if (count($names) > 10004 || count(array_unique($names)) !== count($names)) {
@@ -1023,6 +1024,7 @@ final class Core
                 array_unshift($versions, [
                     'id' => $archiveId, 'file' => $archiveFile,
                     'published_at' => $existing['published_at'],
+                    'snapshot_sha256' => self::draftRevision($existing),
                 ]);
                 $history['versions'] = $versions;
             }
@@ -1749,6 +1751,33 @@ final class Core
      * Immutable verified archive snapshot, including the identity used when
      * it was published. Never serve newly edited drafts as historical exports.
      */
+    /** Validate a single indexed snapshot without rewriting legacy archives. */
+    private function indexedArchiveSnapshot(array $entry): array
+    {
+        $id = $entry['id'] ?? null;
+        if (!is_string($id) || !preg_match('/^[0-9]{14}-[a-f0-9]{12}$/D', $id) ||
+            ($entry['file'] ?? '') !== 'archive-' . $id . '.json') {
+            throw new RuntimeException('Neispravan indeks arhive.');
+        }
+        $path = $this->file($entry['file']);
+        if (is_link($path) || !is_file($path)) {
+            throw new RuntimeException('Arhivski cjenik nije dostupan.');
+        }
+        $snapshot = $this->read($entry['file']);
+        if (!isset($snapshot['published_at']) ||
+            ($entry['published_at'] ?? null) !== $snapshot['published_at']) {
+            throw new RuntimeException('Vrijeme arhivske objave nije potvrđeno.');
+        }
+        if (array_key_exists('snapshot_sha256', $entry)) {
+            $checksum = $entry['snapshot_sha256'];
+            if (!is_string($checksum) || !preg_match('/^[a-f0-9]{64}$/D', $checksum) ||
+                !hash_equals($checksum, self::draftRevision($snapshot))) {
+                throw new RuntimeException('Integritet arhivskog cjenika nije potvrđen.');
+            }
+        }
+        return $snapshot;
+    }
+
     public function archiveSnapshot(string $id): array
     {
         if (!preg_match('/^[0-9]{14}-[a-f0-9]{12}$/D', $id)) {
@@ -1756,11 +1785,7 @@ final class Core
         }
         foreach ($this->read('archive.json')['versions'] ?? [] as $v) {
             if (($v['id'] ?? '') === $id && ($v['file'] ?? '') === 'archive-' . $id . '.json') {
-                $snapshot = $this->read('archive-' . $id . '.json');
-                if (!isset($snapshot['published_at'])) {
-                    throw new InvalidArgumentException('Nepotpuna arhivska snimka.');
-                }
-                return $snapshot;
+                return $this->indexedArchiveSnapshot($v);
             }
         }
         throw new InvalidArgumentException('Arhivski zapis ne postoji.');
@@ -1800,8 +1825,8 @@ final class Core
         } else {
             $html .= '<ul>';
             foreach ($entries as $entry) {
-                $label = $entry['date'] . ' · ' . $entry['kind'] . ' · ' .
-                    $entry['outlet'] . ' · ' . strtoupper($entry['format']) .
+                $label = $entry['date'] . ' · ' . ($entry['kind'] === 'proizvodi' ? 'Roba' : 'Usluge') . ' · ' .
+                    ($entry['outlet'] === 'webshop' ? 'Glavni katalog' : $entry['outlet']) . ' · ' . strtoupper($entry['format']) .
                     (!empty($entry['official']) ? ' · Službeni cjenik' : '');
                 $html .= '<li><a href="' . self::esc($entry['url']) . '">' .
                     self::esc($label) . '</a></li>';
@@ -1822,7 +1847,13 @@ final class Core
             // The archived snapshot, not the CURRENT outlet directory, is
             // authoritative. Old outlet links remain stable after renaming or
             // deleting a physical branch in a later publication.
-            $snapshot = $this->read('archive-' . $id . '.json');
+            // A damaged or missing snapshot must not be advertised as an empty price list.
+            // Keep the index unchanged for administrator-supervised recovery.
+            try {
+                $snapshot = $this->indexedArchiveSnapshot($v);
+            } catch (\RuntimeException | \JsonException $error) {
+                continue;
+            }
             $locations = ['webshop'];
             foreach ($snapshot['outlets'] ?? [] as $outlet) {
                 $code = $outlet['code'] ?? null;
